@@ -93,6 +93,13 @@ final class MenuBarManagerTweak: ObservableObject, TweakModule {
     private func createToggleItem() {
         removeStatusItems()
 
+        let defaults = UserDefaults.standard
+        let toggleKey = "NSStatusItem Preferred Position \(Self.toggleAutosaveName)"
+        // If toggle has no saved position yet, place it safely inside the visible right side of the notch (~530pt from right).
+        if defaults.object(forKey: toggleKey) == nil {
+            defaults.set(530.0, forKey: toggleKey)
+        }
+
         let toggle = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         toggle.autosaveName = Self.toggleAutosaveName
         if let btn = toggle.button {

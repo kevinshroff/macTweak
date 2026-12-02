@@ -1,13 +1,30 @@
+import AppKit
 import SwiftUI
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    var openSettingsAction: (() -> Void)?
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openSettingsAction?()
+        NSApp.activate(ignoringOtherApps: true)
+        return true
+    }
+}
 
 @main
 struct MacTweakApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var manager = TweakManager.shared
     @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
         MenuBarExtra {
             MenuBarView()
+                .onAppear {
+                    appDelegate.openSettingsAction = {
+                        openWindow(id: "settings")
+                    }
+                }
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "slider.horizontal.3")
