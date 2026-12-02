@@ -173,12 +173,9 @@ enum WindowInspector {
             let alpha = info[kCGWindowAlpha as String] as? Double ?? 0
             guard alpha > 0.01 else { continue }
 
-            let sharingState = info[kCGWindowSharingState as String] as? Int ?? 0
-            guard sharingState != 0 else { continue }
-
             if let boundsDict = info[kCGWindowBounds as String] as? [String: Any],
                let rect = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
-               rect.width >= 120, rect.height >= 80 {
+               rect.width >= 100, rect.height >= 80 {
                 return true
             }
         }

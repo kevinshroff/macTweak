@@ -35,14 +35,41 @@ struct SettingsView: View {
     @ObservedObject var manager = TweakManager.shared
 
     var body: some View {
-        NavigationSplitView {
-            List(SettingsSection.allCases, selection: $selectedSection) { section in
-                Label(section.rawValue, systemImage: section.icon)
-                    .tag(section)
+        HStack(spacing: 0) {
+            // Fixed sidebar avoids macOS NavigationSplitView frame-explosion/blank-pane bugs.
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(SettingsSection.allCases) { section in
+                    Button {
+                        selectedSection = section
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: section.icon)
+                                .frame(width: 18)
+                            Text(section.rawValue)
+                                .font(.body)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(
+                            selectedSection == section
+                                ? Color.accentColor.opacity(0.18)
+                                : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 7)
+                        )
+                        .foregroundStyle(selectedSection == section ? Color.accentColor : Color.primary)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer()
             }
-            .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 170, ideal: 185, max: 210)
-        } detail: {
+            .padding(10)
+            .frame(width: 195)
+            .background(.quaternary.opacity(0.35))
+
+            Divider()
+
             Group {
                 switch selectedSection {
                 case .autoQuit: AutoQuitSettingsTab()
@@ -59,7 +86,7 @@ struct SettingsView: View {
             .padding(20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .frame(width: 740, height: 520)
+        .frame(minWidth: 740, minHeight: 520)
         .onAppear {
             manager.refreshSystemStatus()
         }

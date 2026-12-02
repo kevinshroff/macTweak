@@ -11,6 +11,7 @@ final class AutoQuitTweak: TweakModule {
 
     private var observers: [pid_t: AXObserver] = [:]
     private var hadWindowPIDs: Set<pid_t> = []
+    private var lastActiveAt: [pid_t: Date] = [:]
     private var pendingQuitTasks: [pid_t: Task<Void, Never>] = [:]
     private var workspaceObservers: [NSObjectProtocol] = []
 
@@ -47,7 +48,24 @@ final class AutoQuitTweak: TweakModule {
             }
         }
 
-        workspaceObservers = [launchObs, terminateObs]
+        let activateObs = nc.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
+                return
+            }
+            Task { @MainActor [weak self] in
+                self?.lastActiveAt[app.processIdentifier] = Date()
+            }
+        }
+
+        workspaceObservers = [launchObs, terminateObs, activateObs]
+
+        if let front = NSWorkspace.shared.frontmostApplication {
+            lastActiveAt[front.processIdentifier] = Date()
+        }
 
         for app in NSWorkspace.shared.runningApplications {
             attachObserver(for: app)
@@ -120,6 +138,7 @@ final class AutoQuitTweak: TweakModule {
         pendingQuitTasks[pid]?.cancel()
         pendingQuitTasks.removeValue(forKey: pid)
         hadWindowPIDs.remove(pid)
+        lastActiveAt.removeValue(forKey: pid)
 
         guard let observer = observers.removeValue(forKey: pid) else { return }
         CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
@@ -137,8 +156,19 @@ final class AutoQuitTweak: TweakModule {
         }
 
         if notification == (kAXUIElementDestroyedNotification as String) {
+            // Ignore non-window UI elements (menus, tooltips, tabs, buttons) being destroyed.
+            if let role = element.role, role != (kAXWindowRole as String) {
+                return
+            }
+
             // Only consider quitting apps we know had a window at some point.
             guard hadWindowPIDs.contains(pid) else { return }
+
+            // Safety: only auto-quit an app that is frontmost or was active within the last 4 seconds
+            // (prevents background apps on another Space from being quit by stray AX notifications).
+            let isFrontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+            let recentlyActive = lastActiveAt[pid].map { Date().timeIntervalSince($0) < 4.0 } ?? false
+            guard isFrontmost || recentlyActive else { return }
 
             // Debounce slightly so closing a dialog, sheet, or swapping windows doesn't race.
             pendingQuitTasks[pid]?.cancel()

@@ -2,7 +2,7 @@ import AppKit
 import ApplicationServices
 import SwiftUI
 
-/// Represents a discovered menu bar status item (including items clipped behind the MacBook notch).
+/// Represents a menu bar status item that is NOT visible even when expanded (clipped by the MacBook notch or off-screen).
 struct DiscoveredMenuBarItem: Identifiable {
     let id: String
     let appName: String
@@ -10,25 +10,24 @@ struct DiscoveredMenuBarItem: Identifiable {
     let label: String
     let icon: NSImage?
     let xPosition: CGFloat
-    let isClippedByNotch: Bool
     let axElement: AXUIElement
 }
 
 /// Better Hidden Bar:
-/// 1. Classic collapsible menu bar divider (`‹` / `›` + `|` that expands to hide items to its left).
-/// 2. Notch-aware, horizontally scrollable Overflow Bar right below the menu bar that discovers
-///    ALL menu bar items (including ones macOS clips behind the notch) via `AXExtrasMenuBar`
-///    and lets you click any of them directly.
+/// 1. Classic collapsible menu bar divider (`‹`/`›` toggle on the right + `|` separator to its left).
+///    Includes a strict position-order safety guard so the separator can NEVER push the toggle or macTweak off-screen.
+/// 2. Notch-aware, horizontally scrollable Overflow Bar that shows ONLY items that remain clipped
+///    behind the MacBook notch / off-screen even after expansion.
 @MainActor
 final class MenuBarManagerTweak: ObservableObject, TweakModule {
     let id = "menu-bar-manager"
     let name = "Menu Bar Manager"
-    let summary = "Collapsible menu bar divider with a horizontally scrollable notch-aware overflow bar."
+    let summary = "Collapsible menu bar divider with a horizontally scrollable notch-only overflow bar."
 
     private(set) var isRunning = false
-    @Published private(set) var isExpanded = false
+    @Published private(set) var isExpanded = true
     @Published private(set) var isOverflowBarVisible = false
-    @Published private(set) var discoveredItems: [DiscoveredMenuBarItem] = []
+    @Published private(set) var clippedItems: [DiscoveredMenuBarItem] = []
 
     private var toggleItem: NSStatusItem?
     private var separatorItem: NSStatusItem?
@@ -38,34 +37,24 @@ final class MenuBarManagerTweak: ObservableObject, TweakModule {
 
     private static let hiddenSeparatorLength: CGFloat = 10_000
     private static let visibleSeparatorLength: CGFloat = 14
+    private static let toggleAutosaveName = "macTweak.menuBar.toggle.v2"
+    private static let separatorAutosaveName = "macTweak.menuBar.separator.v2"
 
     func start() {
         guard !isRunning else { return }
         isRunning = true
 
-        // Create toggle item (right side) and separator item (left side; Command-drag items to its left to hide them).
-        let sep = NSStatusBar.system.statusItem(withLength: Self.hiddenSeparatorLength)
-        sep.autosaveName = "macTweak.menuBar.separator"
-        if let btn = sep.button {
-            btn.title = "|"
-            btn.font = NSFont.systemFont(ofSize: 13, weight: .light)
-            btn.appearsDisabled = true
-            btn.toolTip = "macTweak Divider — Command-drag menu bar icons to the left of this line to hide them"
-        }
-        separatorItem = sep
+        createStatusItems()
 
-        let toggle = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        toggle.autosaveName = "macTweak.menuBar.toggle"
-        if let btn = toggle.button {
-            btn.target = self
-            btn.action = #selector(handleToggleClick(_:))
-            btn.sendAction(on: [.leftMouseUp, .rightMouseUp])
-            btn.toolTip = "Click to expand/collapse hidden menu bar items (Right-click for scrollable overflow bar)"
-        }
-        toggleItem = toggle
+        // Start expanded briefly so macOS assigns real window frames, verify order, then collapse safely.
+        isExpanded = true
+        applyExpandedVisuals()
 
-        isExpanded = false
-        applyCollapseState()
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard let self, self.isRunning else { return }
+            self.ensureValidOrderAndCollapse()
+        }
 
         ActivityLog.shared.record(module: "Menu Bar", "Started (Command-drag icons left of '|' to hide)")
     }
@@ -77,17 +66,85 @@ final class MenuBarManagerTweak: ObservableObject, TweakModule {
         autoCollapseTask?.cancel()
         autoCollapseTask = nil
         hideOverflowBar()
+        removeStatusItems()
 
-        if let toggleItem {
-            NSStatusBar.system.removeStatusItem(toggleItem)
-            self.toggleItem = nil
+        ActivityLog.shared.record(module: "Menu Bar", "Stopped")
+    }
+
+    private func createStatusItems() {
+        removeStatusItems()
+
+        // IMPORTANT: Create toggle FIRST (macOS places newer items further left),
+        // then create separator SECOND so separator sits to the LEFT of toggle!
+        let toggle = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        toggle.autosaveName = Self.toggleAutosaveName
+        if let btn = toggle.button {
+            btn.target = self
+            btn.action = #selector(handleToggleClick(_:))
+            btn.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            btn.toolTip = "Click to expand/collapse hidden menu bar items (Right-click for notch overflow bar)"
         }
+        toggleItem = toggle
+
+        let sep = NSStatusBar.system.statusItem(withLength: Self.visibleSeparatorLength)
+        sep.autosaveName = Self.separatorAutosaveName
+        if let btn = sep.button {
+            btn.title = "|"
+            btn.font = NSFont.systemFont(ofSize: 13, weight: .light)
+            btn.appearsDisabled = true
+            btn.toolTip = "macTweak Divider — Command-drag menu bar icons to the left of this line to hide them"
+        }
+        separatorItem = sep
+    }
+
+    private func removeStatusItems() {
         if let separatorItem {
             NSStatusBar.system.removeStatusItem(separatorItem)
             self.separatorItem = nil
         }
+        if let toggleItem {
+            NSStatusBar.system.removeStatusItem(toggleItem)
+            self.toggleItem = nil
+        }
+    }
 
-        ActivityLog.shared.record(module: "Menu Bar", "Stopped")
+    /// Verifies that the separator (`|`) is strictly to the LEFT of the toggle (`‹`/`›`).
+    /// If inverted, resets saved positions so collapsing can NEVER push macTweak or the toggle off-screen!
+    private func isSeparatorLeftOfToggle() -> Bool {
+        guard let sepX = separatorItem?.button?.window?.frame.origin.x,
+              let toggleX = toggleItem?.button?.window?.frame.origin.x else {
+            return false
+        }
+        return sepX < toggleX
+    }
+
+    private func resetInvertedOrderIfNeeded() -> Bool {
+        if isSeparatorLeftOfToggle() {
+            return true
+        }
+        // Clear saved preferred positions and recreate in guaranteed order (toggle right, separator left).
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: "NSStatusItem Preferred Position \(Self.toggleAutosaveName)")
+        defaults.removeObject(forKey: "NSStatusItem Preferred Position \(Self.separatorAutosaveName)")
+        defaults.removeObject(forKey: "NSStatusItem Preferred Position macTweak.menuBar.toggle")
+        defaults.removeObject(forKey: "NSStatusItem Preferred Position macTweak.menuBar.separator")
+        createStatusItems()
+        ActivityLog.shared.record(module: "Menu Bar", "Corrected inverted divider order (kept '|' left of '‹')")
+        return isSeparatorLeftOfToggle()
+    }
+
+    private func ensureValidOrderAndCollapse() {
+        if !isSeparatorLeftOfToggle() {
+            _ = resetInvertedOrderIfNeeded()
+        }
+        if isSeparatorLeftOfToggle() {
+            isExpanded = false
+            applyCollapseState()
+        } else {
+            // Stay safely expanded if order still cannot be verified.
+            isExpanded = true
+            applyExpandedVisuals()
+        }
     }
 
     @objc private func handleToggleClick(_ sender: Any?) {
@@ -104,18 +161,33 @@ final class MenuBarManagerTweak: ObservableObject, TweakModule {
     }
 
     func toggleExpanded() {
-        isExpanded.toggle()
-        applyCollapseState()
-
         if isExpanded {
-            if SettingsStore.shared.menuBarShowOverflowOnExpand {
-                showOverflowBar()
+            // Attempting to collapse: enforce safety guard so we never hide ourselves!
+            guard isSeparatorLeftOfToggle() || resetInvertedOrderIfNeeded() else {
+                ActivityLog.shared.record(module: "Menu Bar", "Skipped collapse because '|' is to the right of '‹' — Command-drag '|' left of '‹'")
+                return
             }
-            scheduleAutoCollapseIfNeeded()
-        } else {
+            isExpanded = false
             autoCollapseTask?.cancel()
             autoCollapseTask = nil
             hideOverflowBar()
+            applyCollapseState()
+        } else {
+            isExpanded = true
+            applyCollapseState()
+
+            if SettingsStore.shared.menuBarShowOverflowOnExpand {
+                // Wait briefly for macOS to lay out the newly expanded menu bar items before checking which ones are STILL clipped by the notch.
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: 140_000_000)
+                    guard let self, self.isRunning, self.isExpanded else { return }
+                    self.refreshClippedItems()
+                    if !self.clippedItems.isEmpty {
+                        self.showOverflowBar(refresh: false)
+                    }
+                }
+            }
+            scheduleAutoCollapseIfNeeded()
         }
     }
 
@@ -123,16 +195,27 @@ final class MenuBarManagerTweak: ObservableObject, TweakModule {
         if isOverflowBarVisible {
             hideOverflowBar()
         } else {
-            showOverflowBar()
+            showOverflowBar(refresh: true)
+        }
+    }
+
+    private func applyExpandedVisuals() {
+        separatorItem?.length = Self.visibleSeparatorLength
+        if let btn = toggleItem?.button {
+            btn.image = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: "Collapse menu bar")
+            btn.image?.isTemplate = true
         }
     }
 
     private func applyCollapseState() {
-        separatorItem?.length = isExpanded ? Self.visibleSeparatorLength : Self.hiddenSeparatorLength
-        if let btn = toggleItem?.button {
-            let symbolName = isExpanded ? "chevron.right" : "chevron.left"
-            btn.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: isExpanded ? "Collapse menu bar" : "Expand menu bar")
-            btn.image?.isTemplate = true
+        if isExpanded {
+            applyExpandedVisuals()
+        } else {
+            separatorItem?.length = Self.hiddenSeparatorLength
+            if let btn = toggleItem?.button {
+                btn.image = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "Expand menu bar")
+                btn.image?.isTemplate = true
+            }
         }
     }
 
@@ -145,7 +228,7 @@ final class MenuBarManagerTweak: ObservableObject, TweakModule {
             try? await Task.sleep(nanoseconds: UInt64(seconds) * 1_000_000_000)
             guard !Task.isCancelled else { return }
             await MainActor.run {
-                guard let self, self.isExpanded else { return }
+                guard let self, self.isExpanded, self.isSeparatorLeftOfToggle() else { return }
                 self.isExpanded = false
                 self.applyCollapseState()
                 self.hideOverflowBar()
@@ -153,14 +236,16 @@ final class MenuBarManagerTweak: ObservableObject, TweakModule {
         }
     }
 
-    // MARK: - Notch-Aware Horizontally Scrollable Overflow Bar
+    // MARK: - Notch-Only Horizontally Scrollable Overflow Bar
 
-    func showOverflowBar() {
-        refreshDiscoveredItems()
+    func showOverflowBar(refresh: Bool = true) {
+        if refresh {
+            refreshClippedItems()
+        }
 
         if overflowPanel == nil {
             let panel = NSPanel(
-                contentRect: NSRect(x: 0, y: 0, width: 520, height: 48),
+                contentRect: NSRect(x: 0, y: 0, width: 520, height: 50),
                 styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
                 backing: .buffered,
                 defer: false
@@ -190,24 +275,38 @@ final class MenuBarManagerTweak: ObservableObject, TweakModule {
 
     func triggerItem(_ item: DiscoveredMenuBarItem) {
         hideOverflowBar()
-        // Activate via Accessibility AXPress — works even for items clipped behind the notch!
         if !item.axElement.performPress() {
-            // Fallback: try AXShowMenu
             _ = AXUIElementPerformAction(item.axElement, kAXShowMenuAction as CFString)
         }
-        ActivityLog.shared.record(module: "Menu Bar", "Triggered \(item.appName)\(item.label.isEmpty ? "" : " (\(item.label))")")
+        ActivityLog.shared.record(module: "Menu Bar", "Triggered clipped item: \(item.appName)\(item.label.isEmpty ? "" : " (\(item.label))")")
     }
 
-    func refreshDiscoveredItems() {
+    /// Discovers ONLY menu bar items that are NOT visible in the usable top-right menu bar area
+    /// (i.e. clipped behind the MacBook notch or pushed off-screen even when expanded).
+    func refreshClippedItems() {
         guard AccessibilityHelper.isTrusted(prompt: false) else {
-            discoveredItems = []
+            clippedItems = []
             return
         }
 
         let screen = NSScreen.main ?? NSScreen.screens.first
         let screenWidth = screen?.frame.width ?? 1440
-        // Approximate notch horizontal band on MacBook Pro/Air (~center 220pt)
-        let notchRightX = (screenWidth / 2.0) + 110.0
+
+        // Exact right edge of the hardware notch on notched MacBooks (public macOS 12+ API).
+        // On non-notched displays, auxiliaryTopRightArea is nil; fall back to left half of screen.
+        let visibleAreaMinX: CGFloat
+        if let rightArea = screen?.auxiliaryTopRightArea, rightArea.width > 0 {
+            visibleAreaMinX = rightArea.minX
+        } else {
+            visibleAreaMinX = screenWidth * 0.45
+        }
+
+        let alwaysVisibleSystemBundles: Set<String> = [
+            "com.apple.controlcenter",
+            "com.apple.Spotlight",
+            "com.apple.Siri",
+            "com.apple.SystemUIServer"
+        ]
 
         var items: [DiscoveredMenuBarItem] = []
         let myPID = ProcessInfo.processInfo.processIdentifier
@@ -215,6 +314,9 @@ final class MenuBarManagerTweak: ObservableObject, TweakModule {
         for app in NSWorkspace.shared.runningApplications {
             let pid = app.processIdentifier
             if pid == myPID { continue }
+
+            let bundleID = app.bundleIdentifier ?? ""
+            if alwaysVisibleSystemBundles.contains(bundleID) { continue }
 
             let appElement = AXUIElementCreateApplication(pid)
             var extrasRef: CFTypeRef?
@@ -225,16 +327,28 @@ final class MenuBarManagerTweak: ObservableObject, TweakModule {
             let children = extrasBar.children
             guard !children.isEmpty else { continue }
 
-            let appName = app.localizedName ?? (app.bundleIdentifier ?? "App")
-            let bundleID = app.bundleIdentifier ?? ""
+            let appName = app.localizedName ?? (bundleID.isEmpty ? "App" : bundleID)
             let icon = app.icon
 
             for (index, child) in children.enumerated() {
                 var posValue: CFTypeRef?
-                var pt = CGPoint.zero
-                if AXUIElementCopyAttributeValue(child, kAXPositionAttribute as CFString, &posValue) == .success,
-                   let axVal = posValue {
+                var pt = CGPoint(x: -1, y: 0)
+                let hasPos = AXUIElementCopyAttributeValue(child, kAXPositionAttribute as CFString, &posValue) == .success
+                if hasPos, let axVal = posValue {
                     AXValueGetValue(axVal as! AXValue, .cgPoint, &pt)
+                }
+
+                let size = child.size ?? .zero
+
+                // An item is ALREADY visible if it has a valid position strictly inside the top-right visible area
+                // AND has a non-zero width. Skip it!
+                let isVisibleInMenuBar = hasPos
+                    && size.width > 1
+                    && pt.x >= (visibleAreaMinX - 2)
+                    && pt.x < screenWidth
+
+                if isVisibleInMenuBar {
+                    continue
                 }
 
                 let title = (child.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -242,38 +356,30 @@ final class MenuBarManagerTweak: ObservableObject, TweakModule {
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 let label = !title.isEmpty ? title : (desc != appName ? desc : "")
 
-                let isClipped = (pt.x <= notchRightX && pt.x >= 0) || pt.x < 0
-
-                let item = DiscoveredMenuBarItem(
-                    id: "\(pid)-\(index)-\(label)",
-                    appName: appName,
-                    bundleID: bundleID,
-                    label: label,
-                    icon: icon,
-                    xPosition: pt.x,
-                    isClippedByNotch: isClipped,
-                    axElement: child
+                items.append(
+                    DiscoveredMenuBarItem(
+                        id: "\(pid)-\(index)-\(label)",
+                        appName: appName,
+                        bundleID: bundleID,
+                        label: label,
+                        icon: icon,
+                        xPosition: pt.x,
+                        axElement: child
+                    )
                 )
-                items.append(item)
             }
         }
 
-        // Sort clipped/hidden items first so notch-blocked icons are immediately front-and-center.
-        items.sort { lhs, rhs in
-            if lhs.isClippedByNotch != rhs.isClippedByNotch {
-                return lhs.isClippedByNotch
-            }
-            return lhs.xPosition < rhs.xPosition
-        }
-
-        discoveredItems = items
+        // Order right-to-left (closest to the notch first).
+        items.sort { $0.xPosition > $1.xPosition }
+        clippedItems = items
     }
 
     private func positionOverflowPanel() {
         guard let panel = overflowPanel, let screen = NSScreen.main ?? NSScreen.screens.first else { return }
         let visibleFrame = screen.visibleFrame
-        let barWidth = min(640, screen.frame.width - 40)
-        let barHeight: CGFloat = 52
+        let barWidth = min(560, screen.frame.width - 40)
+        let barHeight: CGFloat = 50
         let x = visibleFrame.maxX - barWidth - 12
         let y = visibleFrame.maxY - barHeight - 6
         panel.setFrame(NSRect(x: x, y: y, width: barWidth, height: barHeight), display: true)
@@ -300,7 +406,7 @@ final class MenuBarManagerTweak: ObservableObject, TweakModule {
     }
 }
 
-// MARK: - Horizontally Scrollable Overflow Bar UI
+// MARK: - Horizontally Scrollable Notch-Only Overflow Bar UI
 
 private struct MenuBarOverflowBarView: View {
     @ObservedObject var manager: MenuBarManagerTweak
@@ -312,15 +418,15 @@ private struct MenuBarOverflowBarView: View {
                 .foregroundStyle(.secondary)
                 .padding(.leading, 4)
 
-            if manager.discoveredItems.isEmpty {
-                Text("No menu bar extras found (check Accessibility permission)")
+            if manager.clippedItems.isEmpty {
+                Text("No hidden / notch-clipped menu bar items right now")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
             } else {
                 ScrollView(.horizontal, showsIndicators: true) {
                     HStack(spacing: 6) {
-                        ForEach(manager.discoveredItems) { item in
+                        ForEach(manager.clippedItems) { item in
                             Button {
                                 manager.triggerItem(item)
                             } label: {
@@ -336,15 +442,10 @@ private struct MenuBarOverflowBarView: View {
                                 }
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 5)
-                                .background(
-                                    item.isClippedByNotch
-                                        ? Color.accentColor.opacity(0.16)
-                                        : Color.primary.opacity(0.07),
-                                    in: Capsule()
-                                )
+                                .background(Color.accentColor.opacity(0.14), in: Capsule())
                             }
                             .buttonStyle(.plain)
-                            .help("\(item.appName)\(item.isClippedByNotch ? " (clipped by notch)" : "") — click to open")
+                            .help("\(item.appName) (clipped behind notch) — click to open")
                         }
                     }
                     .padding(.vertical, 4)
@@ -352,13 +453,13 @@ private struct MenuBarOverflowBarView: View {
             }
 
             Button {
-                manager.refreshDiscoveredItems()
+                manager.refreshClippedItems()
             } label: {
                 Image(systemName: "arrow.clockwise")
                     .font(.caption)
             }
             .buttonStyle(.borderless)
-            .help("Refresh menu bar items")
+            .help("Refresh clipped items")
 
             Button {
                 manager.hideOverflowBar()

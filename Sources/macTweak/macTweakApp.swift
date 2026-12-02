@@ -22,7 +22,7 @@ struct MacTweakApp: App {
         Window("macTweak Settings", id: "settings") {
             SettingsView()
         }
-        .windowResizability(.contentSize)
+        .defaultSize(width: 760, height: 540)
 
         Window("macTweak Thermal & Fan Dashboard", id: "breeze-dashboard") {
             DashboardView(openSettings: {
