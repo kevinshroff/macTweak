@@ -37,22 +37,27 @@ final class MenuBarManagerTweak: ObservableObject, TweakModule {
 
     private static let hiddenSeparatorLength: CGFloat = 10_000
     private static let visibleSeparatorLength: CGFloat = 14
-    private static let toggleAutosaveName = "macTweak.menuBar.toggle.v2"
-    private static let separatorAutosaveName = "macTweak.menuBar.separator.v2"
+    private static let toggleAutosaveName = "macTweak.menuBar.toggle.v3"
+    private static let separatorAutosaveName = "macTweak.menuBar.separator.v3"
 
     func start() {
         guard !isRunning else { return }
         isRunning = true
 
-        createStatusItems()
+        createToggleItem()
 
-        // Start expanded briefly so macOS assigns real window frames, verify order, then collapse safely.
+        // Wait briefly so macOS assigns `toggleItem` its real screen position,
+        // then place `separatorItem` immediately to the left of `toggleItem` (just like Hidden Bar)
+        // and collapse safely.
         isExpanded = true
         applyExpandedVisuals()
 
         Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 250_000_000)
+            try? await Task.sleep(nanoseconds: 200_000_000)
             guard let self, self.isRunning else { return }
+            self.createSeparatorItemAdjacentToToggleIfNeeded()
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            guard self.isRunning else { return }
             self.ensureValidOrderAndCollapse()
         }
 
@@ -71,11 +76,23 @@ final class MenuBarManagerTweak: ObservableObject, TweakModule {
         ActivityLog.shared.record(module: "Menu Bar", "Stopped")
     }
 
-    private func createStatusItems() {
+    /// Resets the `|` divider so it sits immediately to the left of the `‹`/`›` toggle.
+    func resetDividerAdjacentToToggle() {
+        guard isRunning else { return }
+        isExpanded = true
+        applyExpandedVisuals()
+        if let separatorItem {
+            NSStatusBar.system.removeStatusItem(separatorItem)
+            self.separatorItem = nil
+        }
+        UserDefaults.standard.removeObject(forKey: "NSStatusItem Preferred Position \(Self.separatorAutosaveName)")
+        createSeparatorItemAdjacentToToggleIfNeeded(forceAdjacent: true)
+        ActivityLog.shared.record(module: "Menu Bar", "Reset '|' divider immediately left of toggle")
+    }
+
+    private func createToggleItem() {
         removeStatusItems()
 
-        // IMPORTANT: Create toggle FIRST (macOS places newer items further left),
-        // then create separator SECOND so separator sits to the LEFT of toggle!
         let toggle = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         toggle.autosaveName = Self.toggleAutosaveName
         if let btn = toggle.button {
@@ -85,6 +102,32 @@ final class MenuBarManagerTweak: ObservableObject, TweakModule {
             btn.toolTip = "Click to expand/collapse hidden menu bar items (Right-click for notch overflow bar)"
         }
         toggleItem = toggle
+    }
+
+    private func createSeparatorItemAdjacentToToggleIfNeeded(forceAdjacent: Bool = false) {
+        if let existing = separatorItem {
+            NSStatusBar.system.removeStatusItem(existing)
+            separatorItem = nil
+        }
+
+        let defaults = UserDefaults.standard
+        let sepKey = "NSStatusItem Preferred Position \(Self.separatorAutosaveName)"
+        let toggleKey = "NSStatusItem Preferred Position \(Self.toggleAutosaveName)"
+
+        // If separator has no saved position yet (or was reset), seed it immediately to the left of toggle.
+        if forceAdjacent || defaults.object(forKey: sepKey) == nil {
+            let togglePos: Double
+            if let savedToggle = defaults.object(forKey: toggleKey) as? NSNumber {
+                togglePos = savedToggle.doubleValue
+            } else if let toggleFrame = toggleItem?.button?.window?.frame,
+                      let screen = NSScreen.main ?? NSScreen.screens.first {
+                togglePos = Double(screen.frame.maxX - toggleFrame.origin.x)
+            } else {
+                togglePos = 540
+            }
+            // Larger preferred position = further left from the right edge of the menu bar.
+            defaults.set(togglePos + 24.0, forKey: sepKey)
+        }
 
         let sep = NSStatusBar.system.statusItem(withLength: Self.visibleSeparatorLength)
         sep.autosaveName = Self.separatorAutosaveName
@@ -122,14 +165,8 @@ final class MenuBarManagerTweak: ObservableObject, TweakModule {
         if isSeparatorLeftOfToggle() {
             return true
         }
-        // Clear saved preferred positions and recreate in guaranteed order (toggle right, separator left).
-        let defaults = UserDefaults.standard
-        defaults.removeObject(forKey: "NSStatusItem Preferred Position \(Self.toggleAutosaveName)")
-        defaults.removeObject(forKey: "NSStatusItem Preferred Position \(Self.separatorAutosaveName)")
-        defaults.removeObject(forKey: "NSStatusItem Preferred Position macTweak.menuBar.toggle")
-        defaults.removeObject(forKey: "NSStatusItem Preferred Position macTweak.menuBar.separator")
-        createStatusItems()
-        ActivityLog.shared.record(module: "Menu Bar", "Corrected inverted divider order (kept '|' left of '‹')")
+        createSeparatorItemAdjacentToToggleIfNeeded(forceAdjacent: true)
+        ActivityLog.shared.record(module: "Menu Bar", "Corrected inverted divider order (placed '|' left of '‹')")
         return isSeparatorLeftOfToggle()
     }
 

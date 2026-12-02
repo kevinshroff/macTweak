@@ -199,9 +199,14 @@ private struct MenuBarSettingsTab: View {
             .pickerStyle(.menu)
             .disabled(!settings.menuBarManagerEnabled)
 
-            HStack {
+            HStack(spacing: 10) {
                 Button("Open Scrollable Overflow Bar Now") {
                     menuBar.showOverflowBar()
+                }
+                .disabled(!settings.menuBarManagerEnabled)
+
+                Button("Reset '|' Divider Next to Toggle") {
+                    menuBar.resetDividerAdjacentToToggle()
                 }
                 .disabled(!settings.menuBarManagerEnabled)
                 Spacer()
