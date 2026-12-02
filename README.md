@@ -1,34 +1,39 @@
 # macTweak
 
-A lightweight, modular macOS menu bar utility that consolidates everyday macOS behavior tweaks into a single native Swift app.
+A lightweight, modular macOS menu bar utility that consolidates everyday macOS behavior, input, thermal, and power tweaks into a single native Swift app.
 
 ## Features
 
 - **Auto-Quit on Last Window Close**
-  - Automatically quits regular apps when their last window is closed (ignoring menu-bar-only/background apps).
-  - Optionally keeps apps running if they still have a window open on another Space or minimized.
-  - Per-app exclusion list (Finder excluded by default).
-
+  - Quits regular apps when their last window closes (ignoring menu-bar-only/background apps), with multi-Space/minimized window protection and a per-app exclusion list.
 - **Dock Click → New Window in Current Space**
-  - Pairs with macOS Mission Control's *"When switching to an application, switch to a Space with open windows for the application"* turned **off**.
-  - When you click a running app's Dock icon and it has no visible window on the current Space, opens a new window in the current Space (via `File → New Window`, falling back to `⌘N`) instead of leaving you windowless or switching Spaces.
-  - Per-app exclusion list for single-window apps.
+  - Pairs with Mission Control's *"When switching to an application, switch to a Space with open windows for the application"* turned **off**. Clicking a running app's Dock icon with no window on the current Space opens a new window right here instead of switching Spaces.
+- **Notch-Aware Menu Bar Manager**
+  - Collapsible menu bar divider (`‹`/`›` + `|`, like Hidden Bar) paired with a **horizontally scrollable Overflow Bar** that discovers and clicks menu bar items even when macOS clips them behind the MacBook notch.
+- **Mouse Tweaks (LinearMouse + Mos subset)**
+  - Tailored to the **Razer DeathAdder V2 Pro** (USB / 2.4GHz / Bluetooth) without touching the built-in Apple Trackpad: disables pointer acceleration via IOKit (0% CPU on mouse move), reverses vertical mouse wheel scroll, maps Shift + scroll to horizontal scroll, adds on-demand 120Hz smooth scrolling (step, speed, duration, Option-precision), and supports per-app overrides (FL Studio pre-configured).
+- **Thermal & Fan Control (Breeze)**
+  - Full Apple Silicon SMC sensor reading, Boost / Fixed / Max / Auto modes, palm-rest guard, AC vs. battery rules, live Thermal & Fan Dashboard, and a fail-safe privileged fan helper (15s lease + overheat protection) with adaptive 1s/3s polling.
+- **Lid Angle Sleep (LidAngle)**
+  - Reads the MacBook lid angle sensor via `IOHIDManager` and puts the Mac to sleep at or below a configurable angle threshold, with sleep-aware timer pausing and immediate post-wake checks.
+- **BlueSnooze**
+  - Event-driven Bluetooth off-on-sleep and restore-on-wake (only if Bluetooth was on before sleep), using 0% CPU while awake.
+- **Animation Speed Presets**
+  - **Default** / **Fast** presets for Dock auto-hide speed (`autohide-delay = 0`, `autohide-time-modifier = 0.5`) and Mission Control / Space switching (`expose-animation-duration = 0.1`, `workspaces-edge-delay = 0.1`), plus Reduce Motion status and shortcut.
 
-- **Menu Bar UI & Activity Log**
-  - Quick toggles, Launch at Login, exclusion pickers, and a live Activity Log to see every action taken.
-
-See [TODO.md](TODO.md) for planned modules and upcoming tweaks.
+See [TODO.md](TODO.md) for the implementation checklist.
 
 ## Requirements
 
-- macOS 14 (Sonoma) or later
+- macOS 14 (Sonoma) or later (Apple Silicon)
 - Accessibility permission (**System Settings → Privacy & Security → Accessibility**)
 
-## Build & Run
+## Build, Test & Install
 
 ```bash
-./build.sh            # builds ./build/macTweak.app
-./build.sh --install  # builds and installs to /Applications/macTweak.app
+swift test            # run unit tests
+./build.sh            # build ./build/macTweak.app (with embedded fan helper)
+./build.sh --install  # build and install to /Applications/macTweak.app
 ```
 
-> **Code Signing:** `build.sh` automatically uses an `Apple Development` signing identity from your keychain if available (so macOS preserves Accessibility permission across rebuilds), or falls back to ad-hoc signing (`-`). You can also override it via `CODESIGN_IDENTITY="..." ./build.sh`.
+> **Code Signing:** `build.sh` automatically uses an `Apple Development` signing identity from your keychain if available (so macOS preserves Accessibility permission across rebuilds and the fan helper can verify the app's team ID), or falls back to ad-hoc signing (`-`). You can also override it via `CODESIGN_IDENTITY="..." ./build.sh`.

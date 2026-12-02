@@ -1,12 +1,16 @@
+import BreezeCore
 import SwiftUI
 
 struct MenuBarView: View {
     @ObservedObject var settings = SettingsStore.shared
     @ObservedObject var manager = TweakManager.shared
+    @ObservedObject var lidAngle = TweakManager.shared.lidAngleTweak
+    @ObservedObject var menuBarManager = TweakManager.shared.menuBarManagerTweak
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            // Header
             HStack {
                 Text("macTweak")
                     .font(.headline)
@@ -24,7 +28,7 @@ struct MenuBarView: View {
 
             if !manager.hasAccessibilityPermission {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Accessibility access is required to watch window closes and Dock clicks.")
+                    Text("Accessibility access is required for Auto-Quit, Dock Click, Mouse Tweaks, and Menu Bar Overflow.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -39,47 +43,84 @@ struct MenuBarView: View {
                 .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
             }
 
-            Divider()
-
-            Toggle(isOn: $settings.autoQuitEnabled) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Auto-Quit on Last Window Close")
-                    Text("Quits regular apps when all windows close")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .toggleStyle(.switch)
-
-            Toggle(isOn: $settings.dockNewWindowEnabled) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Dock Click → New Window Here")
-                    Text("Opens a window in this Space if none exists")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .toggleStyle(.switch)
-
-            if settings.dockNewWindowEnabled && !manager.isSpaceAutoSwitchDisabled {
-                HStack(alignment: .top, spacing: 6) {
-                    Image(systemName: "info.circle")
-                        .foregroundStyle(.blue)
-                        .font(.caption)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Mission Control still auto-switches Spaces. Turn off \"Switch to a Space with open windows\" in Desktop & Dock settings.")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Button("Open Desktop & Dock Settings") {
-                            AccessibilityHelper.openMissionControlSettings()
+            // Live Telemetry Strip (Breeze + Lid Angle)
+            if settings.breezeEnabled || settings.lidAngleEnabled {
+                HStack(spacing: 10) {
+                    if settings.breezeEnabled {
+                        Button {
+                            openWindow(id: "breeze-dashboard")
+                            NSApp.activate(ignoringOtherApps: true)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "fanblades.fill")
+                                    .foregroundStyle(manager.breezeModel.activeMode == .automatic ? Color.secondary : Color.accentColor)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(cpuTempText)
+                                        .font(.caption.weight(.semibold).monospacedDigit())
+                                    Text(manager.breezeModel.activeMode.rawValue.capitalized)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(7)
+                            .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
                         }
-                        .buttonStyle(.link)
-                        .font(.caption2)
+                        .buttonStyle(.plain)
+                        .help("Open Thermal & Fan Dashboard")
+                    }
+
+                    if settings.lidAngleEnabled {
+                        HStack(spacing: 6) {
+                            Image(systemName: "laptopcomputer")
+                                .foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(lidAngle.angleText)
+                                    .font(.caption.weight(.semibold).monospacedDigit())
+                                Text(settings.lidAngleSleepEnabled ? "Sleep ≤ \(settings.lidAngleSleepThreshold)°" : "Lid Angle")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(7)
+                        .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
                     }
                 }
-                .padding(6)
-                .background(.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+            }
+
+            Divider()
+
+            // Quick Toggles
+            VStack(alignment: .leading, spacing: 7) {
+                quickToggle("Auto-Quit on Last Window Close", isOn: $settings.autoQuitEnabled)
+                quickToggle("Dock Click → New Window Here", isOn: $settings.dockNewWindowEnabled)
+                quickToggle("Menu Bar Manager (Notch-Aware)", isOn: $settings.menuBarManagerEnabled)
+                quickToggle("Mouse Tweaks (LinearMouse + Mos)", isOn: $settings.mouseTweaksEnabled)
+                quickToggle("BlueSnooze (BT off on sleep)", isOn: $settings.blueSnoozeEnabled)
+                quickToggle("Thermal & Fan Control (Breeze)", isOn: $settings.breezeEnabled)
+                quickToggle("Lid Angle Sleep", isOn: $settings.lidAngleEnabled)
+            }
+
+            if settings.menuBarManagerEnabled {
+                HStack(spacing: 8) {
+                    Button {
+                        menuBarManager.toggleOverflowBar()
+                    } label: {
+                        Label("Overflow Bar", systemImage: "menubar.rectangle")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .controlSize(.small)
+
+                    Button {
+                        menuBarManager.toggleExpanded()
+                    } label: {
+                        Label(menuBarManager.isExpanded ? "Collapse" : "Expand",
+                              systemImage: menuBarManager.isExpanded ? "chevron.right" : "chevron.left")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .controlSize(.small)
+                }
             }
 
             Divider()
@@ -89,10 +130,15 @@ struct MenuBarView: View {
                 set: { settings.setLaunchAtLogin($0) }
             ))
             .toggleStyle(.switch)
+            .controlSize(.small)
 
             Divider()
 
-            HStack {
+            HStack(spacing: 8) {
+                Button("Dashboard") {
+                    openWindow(id: "breeze-dashboard")
+                    NSApp.activate(ignoringOtherApps: true)
+                }
                 Button("Settings & Log…") {
                     openWindow(id: "settings")
                     NSApp.activate(ignoringOtherApps: true)
@@ -102,11 +148,30 @@ struct MenuBarView: View {
                     NSApp.terminate(nil)
                 }
             }
+            .controlSize(.small)
         }
         .padding(12)
-        .frame(width: 300)
+        .frame(width: 320)
         .onAppear {
             manager.refreshSystemStatus()
+            manager.breezeModel.isUIVisible = true
         }
+        .onDisappear {
+            manager.breezeModel.isUIVisible = false
+        }
+    }
+
+    private func quickToggle(_ title: String, isOn: Binding<Bool>) -> some View {
+        Toggle(title, isOn: isOn)
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .font(.callout)
+    }
+
+    private var cpuTempText: String {
+        guard let val = manager.breezeModel.snapshot.cpu else { return "—°" }
+        return manager.breezeModel.settings.unit == .celsius
+            ? String(format: "%.0f°C", val)
+            : String(format: "%.0f°F", val * 9.0 / 5.0 + 32.0)
     }
 }
