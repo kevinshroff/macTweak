@@ -1,4 +1,5 @@
 import BreezeCore
+import Darwin
 import Foundation
 import os
 
@@ -70,6 +71,66 @@ final class HelperSession: NSObject, BreezeHelperProtocol {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [controller] in
             controller.restoreAutomatic(reason: "helper updated")
             exit(EXIT_SUCCESS)
+        }
+    }
+
+    func setRootDaemonBackground(_ background: Bool, withReply reply: @escaping (Int, String?) -> Void) {
+        DispatchQueue.global(qos: .utility).async {
+            let (count, error) = RootDaemonThrottler.apply(background: background)
+            reply(count, error)
+        }
+    }
+}
+
+/// Strictly allowlisted root-daemon QoS throttler (`taskpolicy -b` / `-B`) used by Battery Guard
+/// so Spotlight's `mds_stores` stays off high-power P-cores while on battery without breaking search.
+enum RootDaemonThrottler {
+    private static let allowlistedNames: Set<String> = ["mds_stores"]
+
+    static func apply(background: Bool) -> (Int, String?) {
+        let bufferCount = Int(proc_listallpids(nil, 0))
+        guard bufferCount > 0 else { return (0, nil) }
+
+        var pids = [pid_t](repeating: 0, count: bufferCount + 64)
+        let count = Int(proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size)))
+        guard count > 0 else { return (0, nil) }
+
+        var pathBuffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+        var affected = 0
+
+        for i in 0..<count {
+            let pid = pids[i]
+            guard pid > 0 else { continue }
+
+            var bsdInfo = proc_bsdinfo()
+            let infoSize = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsdInfo, Int32(MemoryLayout<proc_bsdinfo>.size))
+            guard infoSize == MemoryLayout<proc_bsdinfo>.size, bsdInfo.pbi_uid == 0 else { continue }
+
+            let pathLen = proc_pidpath(pid, &pathBuffer, UInt32(pathBuffer.count))
+            guard pathLen > 0 else { continue }
+
+            let name = (String(cString: pathBuffer) as NSString).lastPathComponent
+            guard allowlistedNames.contains(name) else { continue }
+
+            if runTaskPolicy(background: background, pid: pid) {
+                affected += 1
+            }
+        }
+        return (affected, nil)
+    }
+
+    private static func runTaskPolicy(background: Bool, pid: pid_t) -> Bool {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/sbin/taskpolicy")
+        proc.arguments = [background ? "-b" : "-B", "-p", String(pid)]
+        proc.standardOutput = Pipe()
+        proc.standardError = Pipe()
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            return proc.terminationStatus == 0
+        } catch {
+            return false
         }
     }
 }

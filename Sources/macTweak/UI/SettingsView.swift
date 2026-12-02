@@ -533,7 +533,7 @@ private struct BatteryGuardSettingsTab: View {
             .disabled(!settings.batteryGuardEnabled)
 
             GroupBox("Managed Sequoia Daemons") {
-                Text(BatteryGuardTweak.throttleTargets.sorted().joined(separator: ", "))
+                Text((BatteryGuardTweak.throttleTargets.union(BatteryGuardTweak.rootThrottleTargets)).sorted().joined(separator: ", "))
                     .font(.caption.monospaced())
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)

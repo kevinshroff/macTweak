@@ -19,4 +19,9 @@ public protocol BreezeHelperProtocol {
     /// Replaces the installed helper with the binary at `path` if it is signed by the same team,
     /// then exits so launchd starts the new version on the next request.
     func updateHelper(atPath path: String, withReply reply: @escaping (_ error: String?) -> Void)
+
+    /// Demotes (`background == true`) or restores (`background == false`) allowlisted root-owned
+    /// Sequoia background daemons (currently `mds_stores`) via `/usr/sbin/taskpolicy`.
+    /// Returns the number of affected PIDs and an optional error message.
+    func setRootDaemonBackground(_ background: Bool, withReply reply: @escaping (_ count: Int, _ error: String?) -> Void)
 }

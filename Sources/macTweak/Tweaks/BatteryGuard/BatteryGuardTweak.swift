@@ -35,10 +35,18 @@ final class BatteryGuardTweak: ObservableObject, TweakModule {
         "photoanalysisd"
     ]
 
+    /// Root-owned Sequoia background daemons demoted to E-cores via the privileged helper on battery.
+    nonisolated static let rootThrottleTargets: Set<String> = [
+        "mds_stores"
+    ]
+
     private let powerMonitor = PowerSourceMonitor()
     private var batteryRescanTimer: Timer?
     private var throttledPIDs: Set<pid_t> = []
     private var suspendedPIDs: Set<pid_t> = []
+    private var activeUserGuardedCount = 0
+    private var activeRootGuardedCount = 0
+    private var rootSpotlightThrottled = false
     private let workerQueue = DispatchQueue(label: "com.kevinshroff.macTweak.batteryGuard", qos: .utility)
 
     func start() {
@@ -153,7 +161,8 @@ final class BatteryGuardTweak: ObservableObject, TweakModule {
                 guard let self, self.isRunning else { return }
                 self.throttledPIDs = newThrottled
                 self.suspendedPIDs = newSuspended
-                self.activeGuardedCount = count
+                self.activeUserGuardedCount = count
+                self.activeGuardedCount = self.activeUserGuardedCount + self.activeRootGuardedCount
                 if !newlyAffected.isEmpty {
                     ActivityLog.shared.record(
                         module: "Battery Guard",
@@ -162,14 +171,52 @@ final class BatteryGuardTweak: ObservableObject, TweakModule {
                 }
             }
         }
+
+        // Also demote root-owned `mds_stores` to E-cores via the installed privileged helper.
+        if HelperInstaller.isInstalled {
+            enforceRootThrottle(allowRetry: true)
+        }
+    }
+
+    private func enforceRootThrottle(allowRetry: Bool) {
+        HelperClient.shared.setRootDaemonBackground(true) { [weak self] affected, reply in
+            Task { @MainActor [weak self] in
+                guard let self, self.isRunning, self.isOnBattery else { return }
+                if reply == .success {
+                    let wasThrottled = self.rootSpotlightThrottled
+                    self.rootSpotlightThrottled = affected > 0
+                    self.activeRootGuardedCount = affected
+                    self.activeGuardedCount = self.activeUserGuardedCount + self.activeRootGuardedCount
+                    if affected > 0 && !wasThrottled {
+                        ActivityLog.shared.record(
+                            module: "Battery Guard",
+                            "Applied on battery: mds_stores (E-core via helper)"
+                        )
+                    }
+                } else if allowRetry {
+                    // Retry once after 3s in case the helper is mid-auto-update on launch.
+                    try? await Task.sleep(for: .seconds(3))
+                    guard self.isRunning, self.isOnBattery else { return }
+                    self.enforceRootThrottle(allowRetry: false)
+                }
+            }
+        }
     }
 
     private func restoreAllProcessesAsync() {
         let toResume = suspendedPIDs
         let toRestore = throttledPIDs
+        let restoreRoot = rootSpotlightThrottled
         suspendedPIDs.removeAll()
         throttledPIDs.removeAll()
+        rootSpotlightThrottled = false
+        activeUserGuardedCount = 0
+        activeRootGuardedCount = 0
         activeGuardedCount = 0
+
+        if restoreRoot && HelperInstaller.isInstalled {
+            HelperClient.shared.setRootDaemonBackground(false) { _, _ in }
+        }
 
         guard !toResume.isEmpty || !toRestore.isEmpty else { return }
         workerQueue.async {
@@ -185,14 +232,25 @@ final class BatteryGuardTweak: ObservableObject, TweakModule {
     private func restoreAllProcessesSync() {
         let toResume = suspendedPIDs
         let toRestore = throttledPIDs
+        let restoreRoot = rootSpotlightThrottled
         suspendedPIDs.removeAll()
         throttledPIDs.removeAll()
+        rootSpotlightThrottled = false
+        activeUserGuardedCount = 0
+        activeRootGuardedCount = 0
 
         for pid in toResume {
             kill(pid, SIGCONT)
         }
         for pid in toRestore {
             _ = Self.runTaskPolicy(background: false, pid: pid)
+        }
+        if restoreRoot && HelperInstaller.isInstalled {
+            _ = HelperClient.shared.blocking { done in
+                HelperClient.shared.setRootDaemonBackground(false, timeout: 1.5) { _, reply in
+                    done(reply)
+                }
+            }
         }
     }
 

@@ -8,7 +8,7 @@ public enum BreezeConstants {
     public static let loggingSubsystem = "com.kevinshroff.macTweak"
 
     /// Bump whenever the helper's code changes; the app updates an older helper automatically.
-    public static let helperBuild = 4
+    public static let helperBuild = 5
     /// Bump only when the XPC interface changes incompatibly.
     public static let helperProtocolVersion = 1
 

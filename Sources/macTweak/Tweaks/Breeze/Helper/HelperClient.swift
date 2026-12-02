@@ -56,6 +56,18 @@ final class HelperClient: @unchecked Sendable {
         }
     }
 
+    func setRootDaemonBackground(_ background: Bool,
+                                 timeout: TimeInterval = 3,
+                                 completion: @escaping (Int, HelperReply) -> Void) {
+        call(timeout: timeout, fallback: (0, HelperReply.unreachable), completion: { result in
+            completion(result.0, result.1)
+        }) { helper, finish in
+            helper.setRootDaemonBackground(background) { count, error in
+                finish((count, error.map(HelperReply.failure) ?? .success))
+            }
+        }
+    }
+
     /// Drops the connection; the next call opens a fresh one.
     func reset() {
         lock.lock()
