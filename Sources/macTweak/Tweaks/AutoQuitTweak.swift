@@ -299,8 +299,15 @@ final class AutoQuitTweak: TweakModule {
         let systemWide = AXUIElementCreateSystemWide()
         var hit: AXUIElement?
         guard AXUIElementCopyElementAtPosition(systemWide, Float(location.x), Float(location.y), &hit) == .success,
-              let element = hit,
-              element.subrole == (kAXCloseButtonSubrole as String),
+              let element = hit else {
+            return
+        }
+
+        let parent: AXUIElement? = element.copyAttribute(kAXParentAttribute)
+        let isCloseButton = (element.subrole == (kAXCloseButtonSubrole as String))
+            || (parent?.subrole == (kAXCloseButtonSubrole as String))
+
+        guard isCloseButton,
               let pid = element.pid,
               pid != ProcessInfo.processInfo.processIdentifier else {
             return

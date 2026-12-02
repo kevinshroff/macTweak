@@ -151,7 +151,8 @@ enum WindowInspector {
         return false
     }
 
-    /// Counts normal layer-0 windows belonging to `pid` across all Spaces (used to know if other windows existed before a close).
+    /// Counts normal layer-0 backed windows belonging to `pid` across all Spaces
+    /// (filtering out ordered-out / invisible helper windows which have `sharingState == 0` and tiny ~2KB memory usage).
     static func countNormalWindowsAcrossAllSpaces(pid: pid_t) -> Int {
         let options: CGWindowListOption = [.excludeDesktopElements]
         guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
@@ -169,6 +170,10 @@ enum WindowInspector {
             let alpha = info[kCGWindowAlpha as String] as? Double ?? 0
             guard alpha > 0.01 else { continue }
 
+            let sharingState = info[kCGWindowSharingState as String] as? Int ?? 0
+            let memUsage = info[kCGWindowMemoryUsage as String] as? Int ?? 0
+            guard sharingState != 0 && memUsage > 16_384 else { continue }
+
             if let boundsDict = info[kCGWindowBounds as String] as? [String: Any],
                let rect = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
                rect.width >= 100, rect.height >= 80 {
@@ -178,7 +183,8 @@ enum WindowInspector {
         return count
     }
 
-    /// Returns true if the app appears to have a normal window on another Space (or minimized off-screen).
+    /// Returns true if the app has a real, backed normal window on another Space (or minimized off-screen).
+    /// Excludes ordered-out / hidden helper windows (e.g. Telegram/WhatsApp) which have `sharingState == 0` and ~2KB memory.
     static func hasOffSpaceNormalWindow(pid: pid_t) -> Bool {
         let options: CGWindowListOption = [.excludeDesktopElements]
         guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
@@ -199,6 +205,10 @@ enum WindowInspector {
 
             let alpha = info[kCGWindowAlpha as String] as? Double ?? 0
             guard alpha > 0.01 else { continue }
+
+            let sharingState = info[kCGWindowSharingState as String] as? Int ?? 0
+            let memUsage = info[kCGWindowMemoryUsage as String] as? Int ?? 0
+            guard sharingState != 0 && memUsage > 16_384 else { continue }
 
             if let boundsDict = info[kCGWindowBounds as String] as? [String: Any],
                let rect = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
