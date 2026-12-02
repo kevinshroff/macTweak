@@ -41,7 +41,7 @@ final class BatteryGuardTweak: ObservableObject, TweakModule {
     @Published private(set) var activeGuardedCount = 0
 
     /// User-owned Sequoia background daemons that bypass battery limits or run at Interactive priority.
-    static let throttleTargets: Set<String> = [
+    nonisolated static let throttleTargets: Set<String> = [
         "mediaanalysisd",
         "mediaanalysisd-access",
         "photoanalysisd",
@@ -52,7 +52,7 @@ final class BatteryGuardTweak: ObservableObject, TweakModule {
     ]
 
     /// Subset suspended in Mode B (Ventura Parity) while on battery, matching Ventura's `AllowBattery = 0`.
-    static let suspendTargets: Set<String> = [
+    nonisolated static let suspendTargets: Set<String> = [
         "mediaanalysisd",
         "mediaanalysisd-access",
         "photoanalysisd"
