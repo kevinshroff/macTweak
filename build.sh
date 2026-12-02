@@ -35,6 +35,7 @@ mkdir -p \
 cp "$APP_BIN" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
 cp "$HELPER_BIN" "$APP_BUNDLE/Contents/Library/LaunchServices/$HELPER_LABEL"
 cp "$ROOT_DIR/Resources/Info.plist" "$APP_BUNDLE/Contents/Info.plist"
+cp "$ROOT_DIR/Resources/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 cp "$ROOT_DIR/Resources/$HELPER_LABEL.plist" "$APP_BUNDLE/Contents/Resources/$HELPER_LABEL.plist"
 cp "$ROOT_DIR/Resources/install-helper.sh" "$APP_BUNDLE/Contents/Resources/install-helper.sh"
 cp "$ROOT_DIR/Resources/uninstall-helper.sh" "$APP_BUNDLE/Contents/Resources/uninstall-helper.sh"
