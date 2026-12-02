@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Darwin
 
 enum AccessibilityHelper {
     static func isTrusted(prompt: Bool = false) -> Bool {
@@ -151,8 +152,33 @@ enum WindowInspector {
         return false
     }
 
-    /// Counts normal layer-0 backed windows belonging to `pid` across all Spaces
-    /// (filtering out ordered-out / invisible helper windows which have `sharingState == 0` and tiny ~2KB memory usage).
+    private typealias CGSMainConnectionIDFn = @convention(c) () -> UInt32
+    private typealias CGSCopySpacesForWindowsFn = @convention(c) (UInt32, Int32, CFArray) -> CFArray?
+
+    private static let cgsSpacesHelper: (UInt32, CGSCopySpacesForWindowsFn)? = {
+        guard let h = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_LAZY),
+              let connSym = dlsym(h, "CGSMainConnectionID"),
+              let spacesSym = dlsym(h, "CGSCopySpacesForWindows") else {
+            return nil
+        }
+        let mainConn = unsafeBitCast(connSym, to: CGSMainConnectionIDFn.self)
+        let copySpaces = unsafeBitCast(spacesSym, to: CGSCopySpacesForWindowsFn.self)
+        return (mainConn(), copySpaces)
+    }()
+
+    /// Returns true if the given CGWindowNumber is actually assigned to at least one macOS Space.
+    /// Real open windows on any Space belong to >= 1 Space; ordered-out/hidden ghost windows (e.g. Telegram/WhatsApp/Electron helpers) belong to 0 Spaces (`[]`).
+    private static func windowBelongsToAnySpace(_ windowNumber: Int) -> Bool {
+        guard let (cid, copySpaces) = cgsSpacesHelper else {
+            return true
+        }
+        // Mask 0x7 queries all Spaces (current + other Spaces).
+        let spaces = copySpaces(cid, 0x7, [NSNumber(value: windowNumber)] as CFArray) as? [Any]
+        return !(spaces?.isEmpty ?? true)
+    }
+
+    /// Counts real normal layer-0 windows belonging to `pid` across all Spaces
+    /// (filtering out ordered-out / invisible helper windows that belong to 0 Spaces).
     static func countNormalWindowsAcrossAllSpaces(pid: pid_t) -> Int {
         let options: CGWindowListOption = [.excludeDesktopElements]
         guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
@@ -170,21 +196,22 @@ enum WindowInspector {
             let alpha = info[kCGWindowAlpha as String] as? Double ?? 0
             guard alpha > 0.01 else { continue }
 
-            let sharingState = info[kCGWindowSharingState as String] as? Int ?? 0
-            let memUsage = info[kCGWindowMemoryUsage as String] as? Int ?? 0
-            guard sharingState != 0 && memUsage > 16_384 else { continue }
+            guard let boundsDict = info[kCGWindowBounds as String] as? [String: Any],
+                  let rect = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
+                  rect.width >= 100, rect.height >= 80 else {
+                continue
+            }
 
-            if let boundsDict = info[kCGWindowBounds as String] as? [String: Any],
-               let rect = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
-               rect.width >= 100, rect.height >= 80 {
+            if let winNum = info[kCGWindowNumber as String] as? Int,
+               windowBelongsToAnySpace(winNum) {
                 count += 1
             }
         }
         return count
     }
 
-    /// Returns true if the app has a real, backed normal window on another Space (or minimized off-screen).
-    /// Excludes ordered-out / hidden helper windows (e.g. Telegram/WhatsApp) which have `sharingState == 0` and ~2KB memory.
+    /// Returns true if the app has a real normal window on another Space (assigned to >= 1 Space).
+    /// Excludes ordered-out / hidden helper windows (e.g. Telegram/WhatsApp/Electron 500x500 helpers) which belong to 0 Spaces.
     static func hasOffSpaceNormalWindow(pid: pid_t) -> Bool {
         let options: CGWindowListOption = [.excludeDesktopElements]
         guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
@@ -206,13 +233,14 @@ enum WindowInspector {
             let alpha = info[kCGWindowAlpha as String] as? Double ?? 0
             guard alpha > 0.01 else { continue }
 
-            let sharingState = info[kCGWindowSharingState as String] as? Int ?? 0
-            let memUsage = info[kCGWindowMemoryUsage as String] as? Int ?? 0
-            guard sharingState != 0 && memUsage > 16_384 else { continue }
+            guard let boundsDict = info[kCGWindowBounds as String] as? [String: Any],
+                  let rect = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
+                  rect.width >= 100, rect.height >= 80 else {
+                continue
+            }
 
-            if let boundsDict = info[kCGWindowBounds as String] as? [String: Any],
-               let rect = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
-               rect.width >= 100, rect.height >= 80 {
+            if let winNum = info[kCGWindowNumber as String] as? Int,
+               windowBelongsToAnySpace(winNum) {
                 return true
             }
         }
