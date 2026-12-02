@@ -24,5 +24,7 @@
     <true/>
     <key>NSAppleEventsUsageDescription</key>
     <string>macTweak uses Accessibility and System Events to auto-quit windowless apps and open new windows in your current Space.</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>macTweak uses Bluetooth access for BlueSnooze to turn Bluetooth off when your Mac sleeps and restore it on wake.</string>
 </dict>
 </plist>
