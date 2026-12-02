@@ -204,8 +204,8 @@ final class BatteryGuardTweak: ObservableObject, TweakModule {
         guard bufferCount > 0 else { return [:] }
 
         var pids = [pid_t](repeating: 0, count: bufferCount + 64)
-        let bytes = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
-        let count = Int(bytes) / MemoryLayout<pid_t>.size
+        // Note: proc_listallpids returns the NUMBER of PIDs (not bytes).
+        let count = Int(proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size)))
         guard count > 0 else { return [:] }
 
         var result: [pid_t: String] = [:]
