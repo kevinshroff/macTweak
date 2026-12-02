@@ -12,8 +12,9 @@ Planned modules and improvements to consolidate into `macTweak` (not yet impleme
   - Port Hidden Bar's collapsible menu bar functionality into `macTweak` and improve on it.
   - **Notch-aware overflow / horizontal scrolling:** On notched MacBooks, macOS clips expanded items once they reach the notch (e.g., only ~2 expanded items fit before being cut off to the left of the notch). Make the collapsible/overflow area horizontally scrollable (or surfaced in an accessible overflow strip/bar) so all menu bar items can actually be reached.
 
-- [ ] **Mouse Tweaks (LinearMouse subset)**
-  - Port only the LinearMouse features currently configured/used for the **Razer DeathAdder V2 Pro**.
+- [ ] **Mouse Tweaks (LinearMouse & Mos subset)**
+  - Port only the **LinearMouse** features currently configured/used for the **Razer DeathAdder V2 Pro**.
+  - Port only the **Mos** features currently configured/used for the **Razer DeathAdder V2 Pro**.
 
 - [ ] **BlueSnooze**
   - Port BlueSnooze's functionality (disable Bluetooth on sleep, re-enable on wake) into `macTweak`.
