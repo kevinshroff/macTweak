@@ -26,5 +26,5 @@ All planned modules have been implemented in `macTweak`:
 - [x] **Battery Guard (Ventura Mode on Battery)**
   - Automatically demotes Sequoia's battery-draining ML/indexing/speech daemons (`mediaanalysisd`, `mediaanalysisd-access`, `photoanalysisd`, `spotlightknowledged`, `duetexpertd`, `knowledgeconstructiond`, `corespeechd`) to Background / E-core-only QoS (`taskpolicy -b`) on battery (Mode A) or pauses `mediaanalysisd`/`photoanalysisd` on battery and resumes on AC (Mode B — Ventura parity), with zero polling on AC.
 
-- [ ] **Investigate `DriverKit-AppleBCMWLAN.dext` Wi-Fi Wakeups (Deferred Deep-Dive)**
-  - Dedicated investigation into reducing the ~4M idle wakeups / 57M context switches from Sequoia's userspace Broadcom Wi-Fi DriverKit daemon (investigating `IO80211Family` / `AppleBCMWLANCore` boot-args, IOKit personalities, or fast-path options).
+- [x] **Investigate `DriverKit-AppleBCMWLAN.dext` Wi-Fi Wakeups (Deep-Dive Completed)**
+  - Confirmed via arm64e disassembly that Sequoia 15.7.3 still ships the full Apple-signed in-kernel `AppleBCMWLANBusInterfacePCIe.kext` + `AppleBCMWLANCore.kext` inside its kernelcache, and honors the ungated RELEASE boot-arg `wlan.dk=0` (under Reduced Security + `csrutil disable`, with SSV still sealed) to switch Wi-Fi back to in-kernel IOKit mode without porting Ventura's kext.
