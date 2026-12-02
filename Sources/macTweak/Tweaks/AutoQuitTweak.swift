@@ -233,14 +233,13 @@ final class AutoQuitTweak: TweakModule {
         }
     }
 
-    // MARK: - Hide-on-Close Support (Red Close Button & ⌘W for apps like Telegram)
+    // MARK: - Hide-on-Close Support (Red Close Button for apps like Telegram / WhatsApp / Slack)
 
-    /// Listens (read-only) for clicks on any window's red close button (`AXCloseButton`) or `⌘W`
-    /// so apps that hide (`orderOut`) their window instead of destroying it (e.g. Telegram, Slack)
-    /// are still cleanly auto-quit when their last window closes.
+    /// Listens (read-only) for left-clicks on any window's red close button (`AXCloseButton`).
+    /// Uses `.leftMouseDown` ONLY (no `.keyDown`) so it works with Accessibility permission alone
+    /// without requiring Input Monitoring permission on macOS 15.
     private func installCloseIntentTap() {
         let mask = CGEventMask(1 << CGEventType.leftMouseDown.rawValue)
-            | CGEventMask(1 << CGEventType.keyDown.rawValue)
         let refcon = Unmanaged.passUnretained(self).toOpaque()
 
         guard let tap = CGEvent.tapCreate(
@@ -266,20 +265,12 @@ final class AutoQuitTweak: TweakModule {
                     Task { @MainActor in
                         tweak.handleMouseDownForCloseButton(at: location)
                     }
-                } else if type == .keyDown {
-                    let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
-                    let flags = event.flags.intersection([.maskCommand, .maskShift, .maskAlternate, .maskControl])
-                    // Key code 13 == 'W' on ANSI keyboard; require plain ⌘W only.
-                    if keyCode == 13 && flags == .maskCommand {
-                        Task { @MainActor in
-                            tweak.handleCommandW()
-                        }
-                    }
                 }
                 return Unmanaged.passUnretained(event)
             },
             userInfo: refcon
         ) else {
+            ActivityLog.shared.record(module: "Auto-Quit", "Failed to create close-button event tap (check Accessibility permission)")
             return
         }
 
@@ -318,17 +309,6 @@ final class AutoQuitTweak: TweakModule {
         scheduleCloseIntentEvaluation(for: pid)
     }
 
-    private func handleCommandW() {
-        guard isRunning, SettingsStore.shared.autoQuitEnabled else { return }
-        guard let front = NSWorkspace.shared.frontmostApplication,
-              front.activationPolicy == .regular,
-              front.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
-            return
-        }
-
-        scheduleCloseIntentEvaluation(for: front.processIdentifier)
-    }
-
     private func scheduleCloseIntentEvaluation(for pid: pid_t) {
         // Snapshot total windows across all Spaces BEFORE the close takes effect.
         // If <= 1, we know the app has 0 windows on other Spaces (even if it keeps an ordered-out window in memory).
@@ -350,8 +330,7 @@ final class AutoQuitTweak: TweakModule {
 
         guard let app = NSRunningApplication(processIdentifier: pid),
               !app.isTerminated,
-              app.activationPolicy == .regular,
-              !app.isHidden else {
+              app.activationPolicy == .regular else {
             return
         }
 
@@ -379,6 +358,8 @@ final class AutoQuitTweak: TweakModule {
             }
         }
 
+        // Note: intentionally allow quitting even if `app.isHidden == true`, because the user
+        // explicitly clicked the red close button (some apps like Telegram/WhatsApp hide themselves on close).
         if app.terminate() {
             ActivityLog.shared.record(module: "Auto-Quit", "Quit \(appName) after closing last window")
         }
