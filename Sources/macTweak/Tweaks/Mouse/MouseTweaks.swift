@@ -220,13 +220,17 @@ private final class SmoothScrollEngine {
         let reverseVertical = override?.reverseVertical ?? cfg.reverseVertical
         let smoothEnabled = override?.smoothScroll ?? cfg.smoothEnabled
 
-        var deltaY = event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1)
+        // Use discrete notch count (DeltaAxis1/2, typically ±1 per wheel click) rather than PointDelta
+        // (which macOS scales by ~10x) so `step = 35` matches Mos's exact 35px-per-notch feel.
+        var deltaY = Double(event.getIntegerValueField(.scrollWheelEventDeltaAxis1))
         if deltaY == 0 {
-            deltaY = Double(event.getIntegerValueField(.scrollWheelEventDeltaAxis1))
+            let ptY = event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1)
+            if ptY != 0 { deltaY = ptY > 0 ? 1.0 : -1.0 }
         }
-        var deltaX = event.getDoubleValueField(.scrollWheelEventPointDeltaAxis2)
+        var deltaX = Double(event.getIntegerValueField(.scrollWheelEventDeltaAxis2))
         if deltaX == 0 {
-            deltaX = Double(event.getIntegerValueField(.scrollWheelEventDeltaAxis2))
+            let ptX = event.getDoubleValueField(.scrollWheelEventPointDeltaAxis2)
+            if ptX != 0 { deltaX = ptX > 0 ? 1.0 : -1.0 }
         }
 
         if deltaY == 0 && deltaX == 0 {
@@ -237,34 +241,34 @@ private final class SmoothScrollEngine {
         let isShiftHeld = flags.contains(.maskShift)
         let isPrecisionHeld = cfg.precisionModifierEnabled && flags.contains(.maskAlternate)
 
-        // Reverse vertical scrolling
+        // Reverse vertical scrolling (LinearMouse: reverse.vertical = true)
         if reverseVertical {
             deltaY = -deltaY
         }
 
-        // Shift + vertical scroll → horizontal scroll
+        // Shift + vertical scroll → horizontal scroll (LinearMouse: modifiers.vertical.shift = alterOrientation)
         if cfg.shiftHorizontal && isShiftHeld && deltaY != 0 && deltaX == 0 {
             deltaX = deltaY
             deltaY = 0
         }
 
         // If smooth scrolling is OFF (either globally or via per-app override like FL Studio),
-        // mutate the discrete event directly and pass it through with zero latency.
+        // mutate the discrete event directly (LinearMouse: distance = 1, acceleration = 1).
         if !smoothEnabled {
             let stepY = Int64(deltaY > 0 ? max(1, Int(deltaY.rounded())) : (deltaY < 0 ? min(-1, Int(deltaY.rounded())) : 0))
             let stepX = Int64(deltaX > 0 ? max(1, Int(deltaX.rounded())) : (deltaX < 0 ? min(-1, Int(deltaX.rounded())) : 0))
             event.setIntegerValueField(.scrollWheelEventDeltaAxis1, value: stepY)
             event.setIntegerValueField(.scrollWheelEventDeltaAxis2, value: stepX)
-            event.setDoubleValueField(.scrollWheelEventPointDeltaAxis1, value: deltaY)
-            event.setDoubleValueField(.scrollWheelEventPointDeltaAxis2, value: deltaX)
+            event.setDoubleValueField(.scrollWheelEventPointDeltaAxis1, value: Double(stepY) * 10.0)
+            event.setDoubleValueField(.scrollWheelEventPointDeltaAxis2, value: Double(stepX) * 10.0)
             return Unmanaged.passUnretained(event)
         }
 
-        // Smooth scrolling: enqueue pixel delta and swallow the raw discrete click.
+        // Smooth scrolling (Mos-calibrated: step=35, speed=3.0, duration=3.9, precision=Option):
         let signY: Double = deltaY == 0 ? 0 : (deltaY > 0 ? 1 : -1)
         let signX: Double = deltaX == 0 ? 0 : (deltaX > 0 ? 1 : -1)
-        let magnitudeY = max(1.0, min(abs(deltaY), 5.0))
-        let magnitudeX = max(1.0, min(abs(deltaX), 5.0))
+        let notchesY = max(1.0, min(abs(deltaY), 3.0))
+        let notchesX = max(1.0, min(abs(deltaX), 3.0))
 
         let now = CFAbsoluteTimeGetCurrent()
         let baseStep = isPrecisionHeld ? (cfg.step * 0.35) : cfg.step
@@ -275,9 +279,9 @@ private final class SmoothScrollEngine {
             let dt = now - self.lastWheelTimestamp
             self.lastWheelTimestamp = now
 
-            if dt < 0.14 {
-                self.streakMultiplier = min(maxSpeedMult, self.streakMultiplier + 0.35)
-            } else if dt > 0.35 {
+            if dt < 0.12 {
+                self.streakMultiplier = min(maxSpeedMult, self.streakMultiplier + 0.25)
+            } else if dt > 0.28 {
                 self.streakMultiplier = 1.0
             } else {
                 self.streakMultiplier = max(1.0, self.streakMultiplier * 0.85)
@@ -289,13 +293,13 @@ private final class SmoothScrollEngine {
                 if (self.remainingY > 0 && signY < 0) || (self.remainingY < 0 && signY > 0) {
                     self.remainingY = 0
                 }
-                self.remainingY += signY * baseStep * magnitudeY * effMult
+                self.remainingY += signY * baseStep * notchesY * effMult
             }
             if signX != 0 {
                 if (self.remainingX > 0 && signX < 0) || (self.remainingX < 0 && signX > 0) {
                     self.remainingX = 0
                 }
-                self.remainingX += signX * baseStep * magnitudeX * effMult
+                self.remainingX += signX * baseStep * notchesX * effMult
             }
 
             self.ensureTimerRunning(durationFactor: cfg.duration)
@@ -309,12 +313,13 @@ private final class SmoothScrollEngine {
 
         // 120Hz cadence matches ProMotion displays smoothly and stops completely when idle.
         let hz: Double = 120.0
-        let intervalNs = UInt64((1.0 / hz) * 1_000_000_000)
+        let dt = 1.0 / hz
+        let intervalNs = UInt64(dt * 1_000_000_000)
 
-        // Exponential decay factor derived from Mos's duration setting (1.0 .. 5.0).
-        // Higher duration -> gentler decay -> longer smooth glide.
+        // Exponential ease-out calibrated to Mos's duration slider (1.0 .. 5.0; 3.9 => ~0.39s smooth settle).
         let clampedDuration = max(1.0, min(6.0, durationFactor))
-        let decayPerFrame = 0.28 / clampedDuration
+        let tau = clampedDuration * 0.030 // 3.9 -> 0.117s time constant (~0.35-0.40s to 95% settle)
+        let decayPerFrame = 1.0 - exp(-dt / tau)
 
         let t = DispatchSource.makeTimerSource(queue: queue)
         t.schedule(deadline: .now(), repeating: .nanoseconds(Int(intervalNs)), leeway: .milliseconds(1))
