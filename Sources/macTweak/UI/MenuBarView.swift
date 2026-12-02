@@ -98,6 +98,7 @@ struct MenuBarView: View {
                 quickToggle("Menu Bar Manager (Notch-Aware)", isOn: $settings.menuBarManagerEnabled)
                 quickToggle("Mouse Tweaks (LinearMouse + Mos)", isOn: $settings.mouseTweaksEnabled)
                 quickToggle("BlueSnooze (BT off on sleep)", isOn: $settings.blueSnoozeEnabled)
+                quickToggle("Battery Guard (Ventura Mode)", isOn: $settings.batteryGuardEnabled)
                 quickToggle("Thermal & Fan Control (Breeze)", isOn: $settings.breezeEnabled)
                 quickToggle("Lid Angle Sleep", isOn: $settings.lidAngleEnabled)
             }

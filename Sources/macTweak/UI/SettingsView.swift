@@ -10,6 +10,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case breeze = "Fans & Thermals"
     case lidAngle = "Lid Angle"
     case blueSnooze = "BlueSnooze"
+    case batteryGuard = "Battery Guard"
     case animations = "Animations"
     case activityLog = "Activity Log"
 
@@ -24,6 +25,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .breeze: return "fanblades"
         case .lidAngle: return "laptopcomputer"
         case .blueSnooze: return "moon.zzz"
+        case .batteryGuard: return "battery.100percent.bolt"
         case .animations: return "hare"
         case .activityLog: return "list.bullet.rectangle"
         }
@@ -80,6 +82,7 @@ struct SettingsView: View {
                 case .breeze: BreezeModuleSettingsTab(openDashboard: openDashboard)
                 case .lidAngle: LidAngleSettingsTab()
                 case .blueSnooze: BlueSnoozeSettingsTab()
+                case .batteryGuard: BatteryGuardSettingsTab()
                 case .animations: AnimationsSettingsTab()
                 case .activityLog: ActivityLogTab()
                 }
@@ -475,6 +478,63 @@ private struct BlueSnoozeSettingsTab: View {
 
             Toggle("Restore Bluetooth on wake (only if it was ON before sleep)", isOn: $settings.blueSnoozeRestoreOnWake)
                 .disabled(!settings.blueSnoozeEnabled)
+
+            Spacer()
+        }
+    }
+}
+
+// MARK: - Battery Guard (Ventura Mode on Battery)
+
+private struct BatteryGuardSettingsTab: View {
+    @ObservedObject var settings = SettingsStore.shared
+    @ObservedObject var guardTweak = TweakManager.shared.batteryGuardTweak
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Toggle("Enable Battery Guard (Ventura Mode on Battery)", isOn: $settings.batteryGuardEnabled)
+                .font(.headline)
+
+            HStack(spacing: 8) {
+                Image(systemName: guardTweak.isOnBattery ? "battery.75percent" : "powerplug.fill")
+                    .foregroundStyle(guardTweak.isOnBattery ? Color.green : Color.secondary)
+                Text(guardTweak.isOnBattery
+                     ? "On Battery — guarding \(guardTweak.activeGuardedCount) Sequoia background daemons."
+                     : "On AC Power — standing by (all daemons run at full speed; 0 polling).")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            .padding(8)
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+
+            GroupBox("Battery Policy") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Picker("Mode", selection: $settings.batteryGuardMode) {
+                        ForEach(BatteryGuardMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.radioGroup)
+                    .labelsHidden()
+
+                    Text(settings.batteryGuardMode.description)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(6)
+            }
+            .disabled(!settings.batteryGuardEnabled)
+
+            GroupBox("Managed Sequoia Daemons") {
+                Text(BatteryGuardTweak.throttleTargets.sorted().joined(separator: ", "))
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(4)
+            }
 
             Spacer()
         }

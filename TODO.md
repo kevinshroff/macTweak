@@ -21,4 +21,10 @@ All planned modules have been implemented in `macTweak`:
   - Added **Default** and **Fast** (`autohide-delay = 0`, `autohide-time-modifier = 0.5`) presets with automatic Dock restart.
 
 - [x] **Virtual Desktop (Space) Switch Animation Speed**
-  - Added **Default** and **Fast** (`expose-animation-duration = 0.1`, `workspaces-edge-delay = 0.1`) presets plus live Reduce Motion detection and a 1-click link to **Accessibility → Display → Reduce Motion** (which replaces macOS's ~2s horizontal Space slide with a ~0.15s crossfade).
+  - Added **Default** and **Fast** (`expose-animation-duration = 0.1`, `workspaces-edge-delay = 0.1`) presets plus live Reduce Motion detection.
+
+- [x] **Battery Guard (Ventura Mode on Battery)**
+  - Automatically demotes Sequoia's battery-draining ML/indexing/speech daemons (`mediaanalysisd`, `mediaanalysisd-access`, `photoanalysisd`, `spotlightknowledged`, `duetexpertd`, `knowledgeconstructiond`, `corespeechd`) to Background / E-core-only QoS (`taskpolicy -b`) on battery (Mode A) or pauses `mediaanalysisd`/`photoanalysisd` on battery and resumes on AC (Mode B — Ventura parity), with zero polling on AC.
+
+- [ ] **Investigate `DriverKit-AppleBCMWLAN.dext` Wi-Fi Wakeups (Deferred Deep-Dive)**
+  - Dedicated investigation into reducing the ~4M idle wakeups / 57M context switches from Sequoia's userspace Broadcom Wi-Fi DriverKit daemon (investigating `IO80211Family` / `AppleBCMWLANCore` boot-args, IOKit personalities, or fast-path options).

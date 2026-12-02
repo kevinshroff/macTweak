@@ -18,6 +18,8 @@ A lightweight, modular macOS menu bar utility that consolidates everyday macOS b
   - Reads the MacBook lid angle sensor via `IOHIDManager` and puts the Mac to sleep at or below a configurable angle threshold, with sleep-aware timer pausing and immediate post-wake checks.
 - **BlueSnooze**
   - Event-driven Bluetooth off-on-sleep and restore-on-wake (only if Bluetooth was on before sleep), using 0% CPU while awake.
+- **Battery Guard (Ventura Mode on Battery)**
+  - Automatically throttles Sequoia's runaway ML/indexing/speech daemons (`mediaanalysisd`, `photoanalysisd`, `spotlightknowledged`, `duetexpertd`, `knowledgeconstructiond`, `corespeechd`) to E-cores via `taskpolicy -b` while on battery (Mode A), or pauses `mediaanalysisd`/`photoanalysisd` on battery and resumes on AC (Mode B — Ventura parity), with zero polling on AC.
 - **Animation Speed Presets**
   - **Default** / **Fast** presets for Dock auto-hide speed (`autohide-delay = 0`, `autohide-time-modifier = 0.5`) and Mission Control / Space switching (`expose-animation-duration = 0.1`, `workspaces-edge-delay = 0.1`), plus Reduce Motion status and shortcut.
 

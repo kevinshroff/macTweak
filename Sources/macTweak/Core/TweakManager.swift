@@ -12,6 +12,7 @@ final class TweakManager: ObservableObject {
     let menuBarManagerTweak = MenuBarManagerTweak()
     let mouseTweaks = MouseTweaks()
     let blueSnoozeTweak = BlueSnoozeTweak()
+    let batteryGuardTweak = BatteryGuardTweak()
 
     @Published private(set) var hasAccessibilityPermission: Bool = false
     @Published private(set) var isSpaceAutoSwitchDisabled: Bool = false
@@ -75,6 +76,7 @@ final class TweakManager: ObservableObject {
         menuBarManagerTweak.stop()
         mouseTweaks.stop()
         blueSnoozeTweak.stop()
+        batteryGuardTweak.stop()
     }
 
     private func bindReadoutUpdates() {
@@ -119,9 +121,10 @@ final class TweakManager: ObservableObject {
             s.$breezeEnabled.map { _ in () }.eraseToAnyPublisher(),
             s.$menuBarManagerEnabled.map { _ in () }.eraseToAnyPublisher(),
             s.$mouseTweaksEnabled.map { _ in () }.eraseToAnyPublisher(),
-            s.$blueSnoozeEnabled.map { _ in () }.eraseToAnyPublisher()
+            s.$blueSnoozeEnabled.map { _ in () }.eraseToAnyPublisher(),
+            s.$batteryGuardEnabled.map { _ in () }.eraseToAnyPublisher()
         )
-        .dropFirst(7)
+        .dropFirst(8)
         .sink { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.syncRunningState()
@@ -129,6 +132,15 @@ final class TweakManager: ObservableObject {
             }
         }
         .store(in: &cancellables)
+
+        s.$batteryGuardMode
+            .dropFirst()
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.batteryGuardTweak.applyPolicyForCurrentState()
+                }
+            }
+            .store(in: &cancellables)
 
         Publishers.Merge(
             s.$showTempInMenuBar.map { _ in () },
@@ -180,6 +192,7 @@ final class TweakManager: ObservableObject {
         if s.lidAngleEnabled { lidAngleTweak.start() } else { lidAngleTweak.stop() }
         if s.breezeEnabled { breezeModel.start() } else { breezeModel.shutdown() }
         if s.blueSnoozeEnabled { blueSnoozeTweak.start() } else { blueSnoozeTweak.stop() }
+        if s.batteryGuardEnabled { batteryGuardTweak.start() } else { batteryGuardTweak.stop() }
         if s.menuBarManagerEnabled { menuBarManagerTweak.start() } else { menuBarManagerTweak.stop() }
 
         // Modules that require Accessibility permission:

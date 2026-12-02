@@ -48,6 +48,10 @@ final class SettingsStore: ObservableObject {
         // BlueSnooze
         static let blueSnoozeEnabled = "blueSnoozeEnabled"
         static let blueSnoozeRestoreOnWake = "blueSnoozeRestoreOnWake"
+
+        // Battery Guard (Ventura Mode on Battery)
+        static let batteryGuardEnabled = "batteryGuardEnabled"
+        static let batteryGuardMode = "batteryGuardMode"
     }
 
     static let defaultAutoQuitExclusions: [String] = [
@@ -192,6 +196,16 @@ final class SettingsStore: ObservableObject {
         didSet { defaults.set(blueSnoozeRestoreOnWake, forKey: Keys.blueSnoozeRestoreOnWake) }
     }
 
+    // MARK: - Battery Guard
+
+    @Published var batteryGuardEnabled: Bool {
+        didSet { defaults.set(batteryGuardEnabled, forKey: Keys.batteryGuardEnabled) }
+    }
+
+    @Published var batteryGuardMode: BatteryGuardMode {
+        didSet { defaults.set(batteryGuardMode.rawValue, forKey: Keys.batteryGuardMode) }
+    }
+
     // MARK: - System
 
     @Published var launchAtLogin: Bool = false
@@ -237,6 +251,14 @@ final class SettingsStore: ObservableObject {
 
         self.blueSnoozeEnabled = defaults.object(forKey: Keys.blueSnoozeEnabled) as? Bool ?? true
         self.blueSnoozeRestoreOnWake = defaults.object(forKey: Keys.blueSnoozeRestoreOnWake) as? Bool ?? true
+
+        self.batteryGuardEnabled = defaults.object(forKey: Keys.batteryGuardEnabled) as? Bool ?? true
+        if let rawMode = defaults.string(forKey: Keys.batteryGuardMode),
+           let parsed = BatteryGuardMode(rawValue: rawMode) {
+            self.batteryGuardMode = parsed
+        } else {
+            self.batteryGuardMode = .eCoreThrottle
+        }
 
         self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
     }
