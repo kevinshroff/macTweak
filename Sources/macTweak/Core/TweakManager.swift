@@ -133,7 +133,7 @@ final class TweakManager: ObservableObject {
         }
         .store(in: &cancellables)
 
-        s.$batteryGuardMode
+        s.$batteryGuardPauseMediaAnalysis
             .dropFirst()
             .sink { [weak self] _ in
                 Task { @MainActor [weak self] in

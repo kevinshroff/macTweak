@@ -2,34 +2,11 @@ import AppKit
 import Darwin
 import Foundation
 
-enum BatteryGuardMode: String, CaseIterable, Identifiable {
-    case eCoreThrottle = "eCoreThrottle"
-    case venturaParity = "venturaParity"
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .eCoreThrottle: return "Mode A: E-Core Throttle (Zero Feature Loss)"
-        case .venturaParity: return "Mode B: Ventura Parity (Pause Media/Photo Analysis on Battery)"
-        }
-    }
-
-    var description: String {
-        switch self {
-        case .eCoreThrottle:
-            return "Pins Sequoia background ML/indexing daemons to efficiency cores with throttled I/O while on battery. All features keep working; normal priority resumes immediately on AC."
-        case .venturaParity:
-            return "Suspends mediaanalysisd and photoanalysisd on battery (matching Ventura's AllowBattery=0) and throttles remaining Sequoia background daemons to E-cores. Automatically resumes everything on AC."
-        }
-    }
-}
-
 /// Restores Ventura-like battery discipline on macOS Sequoia:
 /// Reacts instantly to AC ↔ Battery transitions via `PowerSourceMonitor` (zero polling on AC).
-/// - Mode A: Demotes Sequoia runaway ML/indexing/speech daemons to Background QoS (`taskpolicy -b`, E-cores only) on battery.
-/// - Mode B: Suspends (`SIGSTOP`) `mediaanalysisd` / `photoanalysisd` on battery and resumes (`SIGCONT`) on AC,
-///   while E-core throttling the remaining daemons.
+/// - Always demotes Sequoia's runaway ML/indexing/speech daemons to Background QoS (`taskpolicy -b`, E-cores only) on battery.
+/// - When `batteryGuardPauseMediaAnalysis` is enabled (default), also suspends (`SIGSTOP`) `mediaanalysisd`,
+///   `mediaanalysisd-access`, and `photoanalysisd` on battery (matching Ventura's `AllowBattery = 0`) and resumes them on AC.
 @MainActor
 final class BatteryGuardTweak: ObservableObject, TweakModule {
     let id = "battery-guard"
@@ -134,7 +111,7 @@ final class BatteryGuardTweak: ObservableObject, TweakModule {
 
     private func enforceBatteryPolicy() {
         guard isRunning, isOnBattery else { return }
-        let mode = SettingsStore.shared.batteryGuardMode
+        let pauseMedia = SettingsStore.shared.batteryGuardPauseMediaAnalysis
         let currentThrottled = throttledPIDs
         let currentSuspended = suspendedPIDs
 
@@ -143,8 +120,8 @@ final class BatteryGuardTweak: ObservableObject, TweakModule {
             var newThrottled = currentThrottled.filter { matches[$0] != nil }
             var newSuspended = currentSuspended.filter { matches[$0] != nil }
 
-            // If user switched from Mode B back to Mode A while on battery, resume suspended PIDs first.
-            if mode == .eCoreThrottle && !newSuspended.isEmpty {
+            // If user turned off the pause option while on battery, resume suspended PIDs first.
+            if !pauseMedia && !newSuspended.isEmpty {
                 for pid in newSuspended {
                     kill(pid, SIGCONT)
                 }
@@ -154,7 +131,7 @@ final class BatteryGuardTweak: ObservableObject, TweakModule {
             var newlyAffected: [String] = []
 
             for (pid, name) in matches {
-                if mode == .venturaParity && Self.suspendTargets.contains(name) {
+                if pauseMedia && Self.suspendTargets.contains(name) {
                     if !newSuspended.contains(pid) {
                         if kill(pid, SIGSTOP) == 0 {
                             newSuspended.insert(pid)

@@ -508,17 +508,21 @@ private struct BatteryGuardSettingsTab: View {
             .padding(8)
             .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
 
-            GroupBox("Battery Policy") {
+            GroupBox("On Battery Behavior") {
                 VStack(alignment: .leading, spacing: 10) {
-                    Picker("Mode", selection: $settings.batteryGuardMode) {
-                        ForEach(BatteryGuardMode.allCases) { mode in
-                            Text(mode.title).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.radioGroup)
-                    .labelsHidden()
+                    Label("E-core & background I/O throttling (always active on battery)", systemImage: "checkmark.circle.fill")
+                        .font(.callout)
+                        .foregroundStyle(.primary)
+                    Text("Pins Sequoia background ML, indexing, and speech daemons to the 2 efficiency cores with throttled I/O while on battery. Full speed resumes automatically on AC.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
 
-                    Text(settings.batteryGuardMode.description)
+                    Divider()
+
+                    Toggle("Also pause mediaanalysisd & photoanalysisd on battery (Ventura parity)", isOn: $settings.batteryGuardPauseMediaAnalysis)
+                        .toggleStyle(.checkbox)
+                    Text("Matches Ventura's AllowBattery=0 policy: pauses new photo/media analysis while on battery (existing Spotlight image search still works) and automatically resumes on AC.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

@@ -51,7 +51,7 @@ final class SettingsStore: ObservableObject {
 
         // Battery Guard (Ventura Mode on Battery)
         static let batteryGuardEnabled = "batteryGuardEnabled"
-        static let batteryGuardMode = "batteryGuardMode"
+        static let batteryGuardPauseMediaAnalysis = "batteryGuardPauseMediaAnalysis"
     }
 
     static let defaultAutoQuitExclusions: [String] = [
@@ -202,8 +202,8 @@ final class SettingsStore: ObservableObject {
         didSet { defaults.set(batteryGuardEnabled, forKey: Keys.batteryGuardEnabled) }
     }
 
-    @Published var batteryGuardMode: BatteryGuardMode {
-        didSet { defaults.set(batteryGuardMode.rawValue, forKey: Keys.batteryGuardMode) }
+    @Published var batteryGuardPauseMediaAnalysis: Bool {
+        didSet { defaults.set(batteryGuardPauseMediaAnalysis, forKey: Keys.batteryGuardPauseMediaAnalysis) }
     }
 
     // MARK: - System
@@ -253,12 +253,7 @@ final class SettingsStore: ObservableObject {
         self.blueSnoozeRestoreOnWake = defaults.object(forKey: Keys.blueSnoozeRestoreOnWake) as? Bool ?? true
 
         self.batteryGuardEnabled = defaults.object(forKey: Keys.batteryGuardEnabled) as? Bool ?? true
-        if let rawMode = defaults.string(forKey: Keys.batteryGuardMode),
-           let parsed = BatteryGuardMode(rawValue: rawMode) {
-            self.batteryGuardMode = parsed
-        } else {
-            self.batteryGuardMode = .eCoreThrottle
-        }
+        self.batteryGuardPauseMediaAnalysis = defaults.object(forKey: Keys.batteryGuardPauseMediaAnalysis) as? Bool ?? true
 
         self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
     }
