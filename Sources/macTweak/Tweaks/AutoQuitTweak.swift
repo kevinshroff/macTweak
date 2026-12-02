@@ -14,6 +14,8 @@ final class AutoQuitTweak: TweakModule {
     private var lastActiveAt: [pid_t: Date] = [:]
     private var pendingQuitTasks: [pid_t: Task<Void, Never>] = [:]
     private var workspaceObservers: [NSObjectProtocol] = []
+    private var closeIntentTap: CFMachPort?
+    private var closeIntentRunLoopSource: CFRunLoopSource?
 
     func start() {
         guard !isRunning else { return }
@@ -71,12 +73,16 @@ final class AutoQuitTweak: TweakModule {
             attachObserver(for: app)
         }
 
+        installCloseIntentTap()
+
         ActivityLog.shared.record(module: "Auto-Quit", "Started watching \(observers.count) apps")
     }
 
     func stop() {
         guard isRunning else { return }
         isRunning = false
+
+        removeCloseIntentTap()
 
         let nc = NSWorkspace.shared.notificationCenter
         for obs in workspaceObservers {
@@ -224,6 +230,157 @@ final class AutoQuitTweak: TweakModule {
         // Gracefully terminate the app
         if app.terminate() {
             ActivityLog.shared.record(module: "Auto-Quit", "Quit \(appName) after last window closed")
+        }
+    }
+
+    // MARK: - Hide-on-Close Support (Red Close Button & ⌘W for apps like Telegram)
+
+    /// Listens (read-only) for clicks on any window's red close button (`AXCloseButton`) or `⌘W`
+    /// so apps that hide (`orderOut`) their window instead of destroying it (e.g. Telegram, Slack)
+    /// are still cleanly auto-quit when their last window closes.
+    private func installCloseIntentTap() {
+        let mask = CGEventMask(1 << CGEventType.leftMouseDown.rawValue)
+            | CGEventMask(1 << CGEventType.keyDown.rawValue)
+        let refcon = Unmanaged.passUnretained(self).toOpaque()
+
+        guard let tap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap,
+            place: .headInsertEventTap,
+            options: .listenOnly,
+            eventsOfInterest: mask,
+            callback: { _, type, event, refcon in
+                guard let refcon else { return Unmanaged.passUnretained(event) }
+                let tweak = Unmanaged<AutoQuitTweak>.fromOpaque(refcon).takeUnretainedValue()
+
+                if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                    Task { @MainActor in
+                        if let existingTap = tweak.closeIntentTap {
+                            CGEvent.tapEnable(tap: existingTap, enable: true)
+                        }
+                    }
+                    return Unmanaged.passUnretained(event)
+                }
+
+                if type == .leftMouseDown {
+                    let location = event.location
+                    Task { @MainActor in
+                        tweak.handleMouseDownForCloseButton(at: location)
+                    }
+                } else if type == .keyDown {
+                    let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+                    let flags = event.flags.intersection([.maskCommand, .maskShift, .maskAlternate, .maskControl])
+                    // Key code 13 == 'W' on ANSI keyboard; require plain ⌘W only.
+                    if keyCode == 13 && flags == .maskCommand {
+                        Task { @MainActor in
+                            tweak.handleCommandW()
+                        }
+                    }
+                }
+                return Unmanaged.passUnretained(event)
+            },
+            userInfo: refcon
+        ) else {
+            return
+        }
+
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+
+        closeIntentTap = tap
+        closeIntentRunLoopSource = source
+    }
+
+    private func removeCloseIntentTap() {
+        if let tap = closeIntentTap {
+            CGEvent.tapEnable(tap: tap, enable: false)
+        }
+        if let source = closeIntentRunLoopSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+        }
+        closeIntentTap = nil
+        closeIntentRunLoopSource = nil
+    }
+
+    private func handleMouseDownForCloseButton(at location: CGPoint) {
+        guard isRunning, SettingsStore.shared.autoQuitEnabled else { return }
+
+        let systemWide = AXUIElementCreateSystemWide()
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(systemWide, Float(location.x), Float(location.y), &hit) == .success,
+              let element = hit,
+              element.subrole == (kAXCloseButtonSubrole as String),
+              let pid = element.pid,
+              pid != ProcessInfo.processInfo.processIdentifier else {
+            return
+        }
+
+        scheduleCloseIntentEvaluation(for: pid)
+    }
+
+    private func handleCommandW() {
+        guard isRunning, SettingsStore.shared.autoQuitEnabled else { return }
+        guard let front = NSWorkspace.shared.frontmostApplication,
+              front.activationPolicy == .regular,
+              front.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
+            return
+        }
+
+        scheduleCloseIntentEvaluation(for: front.processIdentifier)
+    }
+
+    private func scheduleCloseIntentEvaluation(for pid: pid_t) {
+        // Snapshot total windows across all Spaces BEFORE the close takes effect.
+        // If <= 1, we know the app has 0 windows on other Spaces (even if it keeps an ordered-out window in memory).
+        let windowsBefore = WindowInspector.countNormalWindowsAcrossAllSpaces(pid: pid)
+        hadWindowPIDs.insert(pid)
+        lastActiveAt[pid] = Date()
+
+        pendingQuitTasks[pid]?.cancel()
+        pendingQuitTasks[pid] = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled else { return }
+            self?.evaluateQuitAfterExplicitClose(for: pid, hadOnlySingleWindow: windowsBefore <= 1)
+        }
+    }
+
+    private func evaluateQuitAfterExplicitClose(for pid: pid_t, hadOnlySingleWindow: Bool) {
+        pendingQuitTasks.removeValue(forKey: pid)
+        guard isRunning, SettingsStore.shared.autoQuitEnabled else { return }
+
+        guard let app = NSRunningApplication(processIdentifier: pid),
+              !app.isTerminated,
+              app.activationPolicy == .regular,
+              !app.isHidden else {
+            return
+        }
+
+        let bundleID = app.bundleIdentifier ?? ""
+        let appName = app.localizedName ?? bundleID
+        if SettingsStore.shared.autoQuitExcludedBundleIDs.contains(bundleID) {
+            return
+        }
+
+        // If any visible window remains on the current Space, do nothing (e.g. closing a tab or one of multiple windows).
+        if WindowInspector.hasVisibleWindowOnCurrentSpace(pid: pid) {
+            return
+        }
+
+        // Never quit if the window was minimized rather than closed.
+        if WindowInspector.hasMinimizedAXWindow(pid: pid) {
+            return
+        }
+
+        // If the app had multiple windows before closing, still protect windows on other Spaces.
+        if !hadOnlySingleWindow && SettingsStore.shared.autoQuitProtectOtherSpaces {
+            if WindowInspector.hasOffSpaceNormalWindow(pid: pid) {
+                ActivityLog.shared.record(module: "Auto-Quit", "Kept \(appName) running (window still open on another Space)")
+                return
+            }
+        }
+
+        if app.terminate() {
+            ActivityLog.shared.record(module: "Auto-Quit", "Quit \(appName) after closing last window")
         }
     }
 }

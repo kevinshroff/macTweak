@@ -151,6 +151,33 @@ enum WindowInspector {
         return false
     }
 
+    /// Counts normal layer-0 windows belonging to `pid` across all Spaces (used to know if other windows existed before a close).
+    static func countNormalWindowsAcrossAllSpaces(pid: pid_t) -> Int {
+        let options: CGWindowListOption = [.excludeDesktopElements]
+        guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
+            return 0
+        }
+
+        var count = 0
+        for info in list {
+            guard let ownerPID = info[kCGWindowOwnerPID as String] as? pid_t, ownerPID == pid else {
+                continue
+            }
+            let layer = info[kCGWindowLayer as String] as? Int ?? -1
+            guard layer == 0 else { continue }
+
+            let alpha = info[kCGWindowAlpha as String] as? Double ?? 0
+            guard alpha > 0.01 else { continue }
+
+            if let boundsDict = info[kCGWindowBounds as String] as? [String: Any],
+               let rect = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
+               rect.width >= 100, rect.height >= 80 {
+                count += 1
+            }
+        }
+        return count
+    }
+
     /// Returns true if the app appears to have a normal window on another Space (or minimized off-screen).
     static func hasOffSpaceNormalWindow(pid: pid_t) -> Bool {
         let options: CGWindowListOption = [.excludeDesktopElements]
