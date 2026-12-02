@@ -33,6 +33,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 struct SettingsView: View {
     @State private var selectedSection: SettingsSection = .autoQuit
     @ObservedObject var manager = TweakManager.shared
+    var openDashboard: () -> Void = {}
 
     var body: some View {
         HStack(spacing: 0) {
@@ -76,7 +77,7 @@ struct SettingsView: View {
                 case .dockClick: DockClickSettingsTab()
                 case .menuBar: MenuBarSettingsTab()
                 case .mouse: MouseSettingsTab()
-                case .breeze: BreezeModuleSettingsTab()
+                case .breeze: BreezeModuleSettingsTab(openDashboard: openDashboard)
                 case .lidAngle: LidAngleSettingsTab()
                 case .blueSnooze: BlueSnoozeSettingsTab()
                 case .animations: AnimationsSettingsTab()
@@ -341,7 +342,7 @@ private struct MouseSettingsTab: View {
 private struct BreezeModuleSettingsTab: View {
     @ObservedObject var settings = SettingsStore.shared
     @ObservedObject var manager = TweakManager.shared
-    @Environment(\.openWindow) private var openWindow
+    var openDashboard: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -350,8 +351,7 @@ private struct BreezeModuleSettingsTab: View {
                     .font(.headline)
                 Spacer()
                 Button("Open Full Dashboard…") {
-                    openWindow(id: "breeze-dashboard")
-                    NSApp.activate(ignoringOtherApps: true)
+                    openDashboard()
                 }
                 .disabled(!settings.breezeEnabled)
             }

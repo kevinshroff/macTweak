@@ -6,7 +6,8 @@ struct MenuBarView: View {
     @ObservedObject var manager = TweakManager.shared
     @ObservedObject var lidAngle = TweakManager.shared.lidAngleTweak
     @ObservedObject var menuBarManager = TweakManager.shared.menuBarManagerTweak
-    @Environment(\.openWindow) private var openWindow
+    var openSettings: () -> Void = {}
+    var openDashboard: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -48,8 +49,7 @@ struct MenuBarView: View {
                 HStack(spacing: 10) {
                     if settings.breezeEnabled {
                         Button {
-                            openWindow(id: "breeze-dashboard")
-                            NSApp.activate(ignoringOtherApps: true)
+                            openDashboard()
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: "fanblades.fill")
@@ -136,12 +136,10 @@ struct MenuBarView: View {
 
             HStack(spacing: 8) {
                 Button("Dashboard") {
-                    openWindow(id: "breeze-dashboard")
-                    NSApp.activate(ignoringOtherApps: true)
+                    openDashboard()
                 }
                 Button("Settings & Log…") {
-                    openWindow(id: "settings")
-                    NSApp.activate(ignoringOtherApps: true)
+                    openSettings()
                 }
                 Spacer()
                 Button("Quit") {
